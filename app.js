@@ -3,10 +3,10 @@
 const USERS = ["janos", "ilanh", "ilanp", "moshe"];
 
 const CHOICES = [
-  { key: "use_monet1", label: "Using Monet 1", badge: "In use", variant: "use", monet: "Monet 1", hasTimer: true },
-  { key: "use_monet2", label: "Using Monet 2", badge: "In use", variant: "use", monet: "Monet 2", hasTimer: true },
-  { key: "need_monet1", label: "Need Monet 1", badge: "Needed", variant: "need", monet: "Monet 1", hasTimer: false },
-  { key: "need_monet2", label: "Need Monet 2", badge: "Needed", variant: "need", monet: "Monet 2", hasTimer: false },
+  { key: "use_monet1", label: "Using Monet 1", badge: "In use", variant: "use", monetKey: "monet1", hasTimer: true },
+  { key: "use_monet2", label: "Using Monet 2", badge: "In use", variant: "use", monetKey: "monet2", hasTimer: true },
+  { key: "need_one", label: "Need 1 Monet", badge: "Needed", variant: "need", needLabel: "1 Monet", hasTimer: false },
+  { key: "need_both", label: "Need Both Monets", badge: "Needed", variant: "need", needLabel: "both Monets", hasTimer: false },
 ];
 
 const HOUR_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 24];
@@ -20,15 +20,12 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 // ---- State ----------------------------------------------------------------
 
 let entries = [];          // all rows from monet_entries
+let lastUsed = {};         // monet_key -> { user_name, comment, updated_at }
 let currentUser = localStorage.getItem(STORAGE_KEY) || null;
 const drafts = {};         // choiceKey -> { comment, hours } local draft before checking
 
 // ---- DOM refs ---------------------------------------------------------
 
-const identityScreen = document.getElementById("identity-screen");
-const boardScreen = document.getElementById("board-screen");
-const whoBox = document.getElementById("who-box");
-const whoName = document.getElementById("who-name");
 const choiceGrid = document.getElementById("choice-grid");
 const toastEl = document.getElementById("toast");
 const needBanner = document.getElementById("need-banner");
@@ -75,34 +72,33 @@ function formatRemaining(expiresAt) {
   return `${s}s left`;
 }
 
-// ---- Identity screen ------------------------------------------------------
-
-function showIdentityScreen() {
-  identityScreen.classList.remove("hidden");
-  boardScreen.classList.add("hidden");
-  whoBox.classList.add("hidden");
+function formatAgo(dateStr) {
+  const ms = Date.now() - new Date(dateStr).getTime();
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  if (totalSec < 60) return `${totalSec}s ago`;
+  const totalMin = Math.floor(totalSec / 60);
+  if (totalMin < 60) return `${totalMin}m ago`;
+  const totalH = Math.floor(totalMin / 60);
+  if (totalH < 24) return `${totalH}h ago`;
+  const totalD = Math.floor(totalH / 24);
+  return `${totalD}d ago`;
 }
 
-function showBoardScreen() {
-  identityScreen.classList.add("hidden");
-  boardScreen.classList.remove("hidden");
-  whoBox.classList.remove("hidden");
-  whoName.textContent = capitalize(currentUser);
-  renderBoard();
+// ---- Identity bar ----------------------------------------------------
+
+function renderIdentityBar() {
+  document.querySelectorAll(".user-btn").forEach((btn) => {
+    btn.classList.toggle("selected", btn.dataset.user === currentUser);
+  });
 }
 
 document.querySelectorAll(".user-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     currentUser = btn.dataset.user;
     localStorage.setItem(STORAGE_KEY, currentUser);
-    showBoardScreen();
+    renderIdentityBar();
+    refreshAllCards();
   });
-});
-
-document.getElementById("switch-user-btn").addEventListener("click", () => {
-  currentUser = null;
-  localStorage.removeItem(STORAGE_KEY);
-  showIdentityScreen();
 });
 
 // ---- Board rendering ------------------------------------------------------
@@ -121,8 +117,11 @@ function buildCardSkeleton(choice) {
     `
     : "";
 
+  const lastUsedMarkup = choice.monetKey ? `<div class="last-used"></div>` : "";
+
   card.innerHTML = `
     <h2 class="choice-title">${choice.label} <span class="badge">${choice.badge}</span></h2>
+    ${lastUsedMarkup}
     <div class="my-toggle-row">
       <label class="checkbox-wrap">
         <input type="checkbox" class="my-checkbox" />
@@ -131,6 +130,7 @@ function buildCardSkeleton(choice) {
       ${hoursMarkup}
     </div>
     <textarea class="comment-input" placeholder="Add a comment (optional)"></textarea>
+    <p class="pick-name-hint muted">Select your name above to update your own status.</p>
     <ul class="active-list"></ul>
   `;
   return card;
@@ -143,6 +143,7 @@ function renderBoard() {
     choiceGrid.appendChild(card);
     wireCard(card, choice);
   });
+  renderIdentityBar();
   refreshAllCards();
 }
 
@@ -152,20 +153,26 @@ function wireCard(card, choice) {
   const commentInput = card.querySelector(".comment-input");
 
   checkbox.addEventListener("change", async () => {
+    if (!currentUser) {
+      checkbox.checked = false;
+      showToast("Pick your name first.");
+      return;
+    }
     if (checkbox.checked) {
       const hours = choice.hasTimer && hoursSelect.value ? Number(hoursSelect.value) : null;
-      await upsertEntry(choice.key, hours, commentInput.value.trim());
+      await upsertEntry(choice, hours, commentInput.value.trim());
     } else {
-      await deleteEntry(choice.key);
+      await deleteEntry(choice, commentInput.value.trim());
     }
   });
 
   if (hoursSelect) {
     hoursSelect.addEventListener("change", async () => {
+      if (!currentUser) return;
       const mine = findEntry(currentUser, choice.key);
       if (isActive(mine)) {
         const hours = hoursSelect.value ? Number(hoursSelect.value) : null;
-        await upsertEntry(choice.key, hours, mine.comment || "");
+        await upsertEntry(choice, hours, mine.comment || "");
       }
     });
   }
@@ -175,9 +182,10 @@ function wireCard(card, choice) {
     drafts[choice.key] = { ...(drafts[choice.key] || {}), comment: commentInput.value };
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(async () => {
+      if (!currentUser) return;
       const mine = findEntry(currentUser, choice.key);
       if (isActive(mine)) {
-        await upsertEntry(choice.key, mine.hours, commentInput.value.trim());
+        await upsertEntry(choice, mine.hours, commentInput.value.trim());
       }
     }, 700);
   });
@@ -192,11 +200,18 @@ function refreshAllCards() {
     const hoursSelect = card.querySelector(".hours-select");
     const commentInput = card.querySelector(".comment-input");
     const list = card.querySelector(".active-list");
+    const hint = card.querySelector(".pick-name-hint");
+    const lastUsedEl = card.querySelector(".last-used");
 
-    const mine = findEntry(currentUser, choice.key);
+    const mine = currentUser ? findEntry(currentUser, choice.key) : null;
     const mineActive = isActive(mine);
+    const hasUser = Boolean(currentUser);
 
     checkbox.checked = mineActive;
+    checkbox.disabled = !hasUser;
+    if (hoursSelect) hoursSelect.disabled = !hasUser;
+    commentInput.disabled = !hasUser;
+    hint.classList.toggle("hidden", hasUser);
 
     if (hoursSelect && document.activeElement !== hoursSelect) {
       const val = mineActive ? mine.hours : drafts[choice.key]?.hours;
@@ -204,6 +219,16 @@ function refreshAllCards() {
     }
     if (document.activeElement !== commentInput) {
       commentInput.value = mineActive ? mine.comment || "" : drafts[choice.key]?.comment || "";
+    }
+
+    if (lastUsedEl) {
+      const lu = lastUsed[choice.monetKey];
+      if (lu) {
+        const safeComment = lu.comment ? ` — "${escapeHtml(lu.comment)}"` : "";
+        lastUsedEl.innerHTML = `Last used by <strong>${capitalize(lu.user_name)}</strong> <span class="ago" data-at="${lu.updated_at}">${formatAgo(lu.updated_at)}</span>${safeComment}`;
+      } else {
+        lastUsedEl.innerHTML = `<span class="muted">No one has used this yet.</span>`;
+      }
     }
 
     const active = activeEntriesFor(choice.key);
@@ -241,7 +266,7 @@ function renderNeedBanner() {
   const lines = [];
   needChoices.forEach((choice) => {
     activeEntriesFor(choice.key).forEach((e) => {
-      lines.push({ monet: choice.monet, user: e.user_name, comment: e.comment });
+      lines.push({ needLabel: choice.needLabel, user: e.user_name, comment: e.comment });
     });
   });
 
@@ -258,7 +283,7 @@ function renderNeedBanner() {
         .map(
           (l) => `
         <div class="need-banner-line">
-          ⚠ <span class="who">${capitalize(l.user)}</span> needs <strong>${l.monet}</strong>
+          ⚠ <span class="who">${capitalize(l.user)}</span> needs <strong>${l.needLabel}</strong>
           ${l.comment ? `<span class="cmt">— "${escapeHtml(l.comment)}"</span>` : ""}
         </div>
       `
@@ -270,12 +295,12 @@ function renderNeedBanner() {
 
 // ---- Data operations --------------------------------------------------
 
-async function upsertEntry(choiceKey, hours, comment) {
+async function upsertEntry(choice, hours, comment) {
   const expiresAt = hours ? new Date(Date.now() + hours * 3600 * 1000).toISOString() : null;
   const { error } = await db.from("monet_entries").upsert(
     {
       user_name: currentUser,
-      choice: choiceKey,
+      choice: choice.key,
       hours,
       comment: comment || null,
       expires_at: expiresAt,
@@ -286,35 +311,56 @@ async function upsertEntry(choiceKey, hours, comment) {
   if (error) {
     console.error(error);
     showToast("Could not save — please retry.");
+    return;
   }
+  if (choice.monetKey) await touchLastUsed(choice.monetKey, comment);
 }
 
-async function deleteEntry(choiceKey) {
+async function deleteEntry(choice, comment) {
   const { error } = await db
     .from("monet_entries")
     .delete()
-    .match({ user_name: currentUser, choice: choiceKey });
+    .match({ user_name: currentUser, choice: choice.key });
   if (error) {
     console.error(error);
     showToast("Could not update — please retry.");
+    return;
   }
+  if (choice.monetKey) await touchLastUsed(choice.monetKey, comment);
+}
+
+async function touchLastUsed(monetKey, comment) {
+  const { error } = await db.from("monet_last_used").upsert(
+    {
+      monet_key: monetKey,
+      user_name: currentUser,
+      comment: comment || null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "monet_key" }
+  );
+  if (error) console.error(error);
 }
 
 // ---- Initial load + realtime ------------------------------------------
 
 function refreshEverything() {
-  if (!boardScreen.classList.contains("hidden")) refreshAllCards();
+  refreshAllCards();
   renderNeedBanner();
 }
 
 async function loadEntries() {
-  const { data, error } = await db.from("monet_entries").select("*");
-  if (error) {
-    console.error(error);
+  const [{ data: entryData, error: entryErr }, { data: luData, error: luErr }] = await Promise.all([
+    db.from("monet_entries").select("*"),
+    db.from("monet_last_used").select("*"),
+  ]);
+  if (entryErr || luErr) {
+    console.error(entryErr || luErr);
     showToast("Could not load data.");
     return;
   }
-  entries = data || [];
+  entries = entryData || [];
+  lastUsed = Object.fromEntries((luData || []).map((row) => [row.monet_key, row]));
   refreshEverything();
 }
 
@@ -329,8 +375,19 @@ function applyRealtimeChange(payload) {
   refreshEverything();
 }
 
+function applyLastUsedChange(payload) {
+  if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
+    lastUsed[payload.new.monet_key] = payload.new;
+  }
+  refreshEverything();
+}
+
 db.channel("monet_entries_changes")
   .on("postgres_changes", { event: "*", schema: "public", table: "monet_entries" }, applyRealtimeChange)
+  .subscribe();
+
+db.channel("monet_last_used_changes")
+  .on("postgres_changes", { event: "*", schema: "public", table: "monet_last_used" }, applyLastUsedChange)
   .subscribe();
 
 // Full re-render every 5s (catches expirations, refreshes banner)
@@ -341,14 +398,13 @@ setInterval(() => {
   document.querySelectorAll(".timer[data-expires]").forEach((el) => {
     el.textContent = formatRemaining(el.dataset.expires);
   });
+  document.querySelectorAll(".ago[data-at]").forEach((el) => {
+    el.textContent = formatAgo(el.dataset.at);
+  });
 }, 1000);
 
 // ---- Boot -----------------------------------------------------------------
 
+if (currentUser && !USERS.includes(currentUser)) currentUser = null;
+renderBoard();
 loadEntries();
-if (currentUser && USERS.includes(currentUser)) {
-  showBoardScreen();
-} else {
-  currentUser = null;
-  showIdentityScreen();
-}

@@ -55,74 +55,56 @@ body {
   background: var(--orange);
   margin-right: 8px;
 }
-.who-box {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.9rem;
-}
-.who-box strong { color: var(--orange); }
-
-.link-btn {
-  background: transparent;
-  border: 1px solid rgba(255,255,255,0.4);
-  color: #fff;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-.link-btn:hover { background: rgba(255,255,255,0.12); }
-
 main {
   max-width: 900px;
   margin: 0 auto;
   padding: 24px 16px 60px;
 }
 
-/* Identity screen */
-.identity-screen {
-  display: flex;
-  justify-content: center;
-  padding-top: 40px;
-}
-.identity-card {
+/* Identity bar */
+.identity-bar {
   background: var(--card-bg);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 32px;
-  text-align: center;
-  max-width: 420px;
-  width: 100%;
+  padding: 16px 20px;
   border-top: 4px solid var(--red);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
 }
-.identity-card h1 {
-  margin: 0 0 6px;
-  font-size: 1.5rem;
+.identity-label {
+  font-weight: 700;
   color: var(--navy);
+  white-space: nowrap;
 }
 .user-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 20px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .user-btn {
-  padding: 16px 8px;
-  border-radius: var(--radius);
+  padding: 8px 18px;
+  border-radius: 999px;
   border: 2px solid var(--border);
   background: #fff;
   color: var(--navy);
-  font-size: 1rem;
+  font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.1s;
 }
 .user-btn:hover {
   border-color: var(--teal);
   background: #f0fbfc;
 }
 .user-btn:active { transform: scale(0.97); }
+.user-btn.selected {
+  border-color: var(--teal);
+  background: var(--teal);
+  color: #fff;
+}
 
 /* Board */
 .intro { margin-top: 0; margin-bottom: 20px; }
@@ -168,6 +150,21 @@ main {
   background: var(--teal);
 }
 .variant-need .choice-title .badge { background: var(--red); }
+
+.last-used {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.last-used strong { color: var(--navy); }
+
+.pick-name-hint {
+  margin: -4px 0 0;
+  font-size: 0.8rem;
+  font-style: italic;
+}
 
 .my-toggle-row {
   display: flex;
@@ -215,6 +212,12 @@ main {
   outline: none;
   border-color: var(--teal);
   box-shadow: 0 0 0 3px rgba(0, 167, 181, 0.15);
+}
+.comment-input:disabled,
+.hours-select:disabled,
+.checkbox-wrap input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .active-list {

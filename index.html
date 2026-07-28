@@ -12,10 +12,6 @@
 <header class="topbar">
   <div class="topbar-inner">
     <span class="brand">Monet Status Board</span>
-    <div id="who-box" class="who-box hidden">
-      <span>Signed in as <strong id="who-name"></strong></span>
-      <button id="switch-user-btn" class="link-btn">Switch user</button>
-    </div>
   </div>
 </header>
 
@@ -23,28 +19,21 @@
 
 <main>
 
-  <!-- Identity picker -->
-  <section id="identity-screen" class="identity-screen">
-    <div class="identity-card">
-      <h1>Who are you?</h1>
-      <p class="muted">Select your name to continue.</p>
-      <div class="user-grid">
-        <button class="user-btn" data-user="janos">Janos</button>
-        <button class="user-btn" data-user="ilanh">Ilanh</button>
-        <button class="user-btn" data-user="ilanp">Ilanp</button>
-        <button class="user-btn" data-user="moshe">Moshe</button>
-      </div>
+  <section class="identity-bar">
+    <span class="identity-label">Who are you?</span>
+    <div class="user-grid">
+      <button class="user-btn" data-user="janos">Janos</button>
+      <button class="user-btn" data-user="ilanh">Ilanh</button>
+      <button class="user-btn" data-user="ilanp">Ilanp</button>
+      <button class="user-btn" data-user="moshe">Moshe</button>
     </div>
   </section>
 
-  <!-- Main board -->
-  <section id="board-screen" class="board-screen hidden">
-    <p class="intro muted">Check a box to claim a status for a chosen number of hours. It will automatically uncheck itself once the time is up. Everyone sees updates live.</p>
+  <p class="intro muted">Everyone can see the current status and comments below. Pick your name above to update your own status — checking a box can optionally auto-uncheck after a set number of hours.</p>
 
-    <div class="choice-grid" id="choice-grid">
-      <!-- cards injected by app.js -->
-    </div>
-  </section>
+  <div class="choice-grid" id="choice-grid">
+    <!-- cards injected by app.js -->
+  </div>
 
 </main>
 
