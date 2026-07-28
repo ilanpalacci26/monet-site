@@ -4,6 +4,7 @@
   --navy: #141b4d;
   --teal: #00a7b5;
   --orange: #ed7d25;
+  --green: #2e8540;
   --bg: #f3f3ee;
   --card-bg: #ffffff;
   --border: #e6e5ea;
@@ -104,6 +105,60 @@ main {
   border-color: var(--teal);
   background: var(--teal);
   color: #fff;
+}
+
+/* Monet status bar */
+.monet-status-bar {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.monet-pill {
+  flex: 1 1 220px;
+  background: var(--card-bg);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.monet-pill .dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.monet-pill.status-free .dot { background: var(--green); }
+.monet-pill.status-busy .dot { background: var(--red); }
+.monet-pill-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.monet-pill-title {
+  font-weight: 700;
+  color: var(--navy);
+  font-size: 0.95rem;
+}
+.monet-pill.status-free .monet-pill-title::after {
+  content: " — Free";
+  font-weight: 600;
+  color: var(--green);
+}
+.monet-pill.status-busy .monet-pill-title::after {
+  content: " — In use";
+  font-weight: 600;
+  color: var(--red);
+}
+.monet-pill-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Board */
@@ -259,16 +314,19 @@ main {
   word-break: break-word;
 }
 
-.need-banner {
+.status-banners {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: var(--red);
-  color: #fff;
+}
+
+.need-banner {
   padding: 10px 16px;
   font-weight: 700;
   text-align: center;
   box-shadow: var(--shadow);
+  background: var(--red);
+  color: #fff;
 }
 .need-banner-inner {
   max-width: 900px;

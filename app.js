@@ -3,8 +3,8 @@
 const USERS = ["janos", "ilanh", "ilanp", "moshe"];
 
 const CHOICES = [
-  { key: "use_monet1", label: "Using Monet 1", badge: "In use", variant: "use", monetKey: "monet1", hasTimer: true },
-  { key: "use_monet2", label: "Using Monet 2", badge: "In use", variant: "use", monetKey: "monet2", hasTimer: true },
+  { key: "use_monet1", label: "Using Monet 1", badge: "In use", variant: "use", monetKey: "monet1", monetLabel: "Monet 1", hasTimer: true },
+  { key: "use_monet2", label: "Using Monet 2", badge: "In use", variant: "use", monetKey: "monet2", monetLabel: "Monet 2", hasTimer: true },
   { key: "need_one", label: "Need 1 Monet", badge: "Needed", variant: "need", needLabel: "1 Monet", hasTimer: false },
   { key: "need_both", label: "Need Both Monets", badge: "Needed", variant: "need", needLabel: "both Monets", hasTimer: false },
 ];
@@ -29,6 +29,7 @@ const drafts = {};         // choiceKey -> { comment, hours } local draft before
 const choiceGrid = document.getElementById("choice-grid");
 const toastEl = document.getElementById("toast");
 const needBanner = document.getElementById("need-banner");
+const monetStatusBar = document.getElementById("monet-status-bar");
 
 // ---- Helpers ------------------------------------------------------------
 
@@ -159,8 +160,17 @@ function wireCard(card, choice) {
       return;
     }
     if (checkbox.checked) {
+      if (choice.variant === "use") {
+        const holder = activeEntriesFor(choice.key)[0];
+        if (holder && holder.user_name !== currentUser) {
+          checkbox.checked = false;
+          showToast(`${capitalize(holder.user_name)} is already using ${choice.monetLabel}.`);
+          return;
+        }
+      }
       const hours = choice.hasTimer && hoursSelect.value ? Number(hoursSelect.value) : null;
-      await upsertEntry(choice, hours, commentInput.value.trim());
+      const ok = await upsertEntry(choice, hours, commentInput.value.trim());
+      if (!ok) checkbox.checked = false;
     } else {
       await deleteEntry(choice, commentInput.value.trim());
     }
@@ -207,11 +217,23 @@ function refreshAllCards() {
     const mineActive = isActive(mine);
     const hasUser = Boolean(currentUser);
 
+    const holder = choice.variant === "use" ? activeEntriesFor(choice.key)[0] : null;
+    const blockedByOther = Boolean(holder && holder.user_name !== currentUser);
+
     checkbox.checked = mineActive;
-    checkbox.disabled = !hasUser;
-    if (hoursSelect) hoursSelect.disabled = !hasUser;
-    commentInput.disabled = !hasUser;
-    hint.classList.toggle("hidden", hasUser);
+    checkbox.disabled = !hasUser || blockedByOther;
+    if (hoursSelect) hoursSelect.disabled = !hasUser || blockedByOther;
+    commentInput.disabled = !hasUser || blockedByOther;
+
+    if (!hasUser) {
+      hint.textContent = "Select your name above to update your own status.";
+      hint.classList.remove("hidden");
+    } else if (blockedByOther) {
+      hint.textContent = `${capitalize(holder.user_name)} is currently using this — wait until they're done.`;
+      hint.classList.remove("hidden");
+    } else {
+      hint.classList.add("hidden");
+    }
 
     if (hoursSelect && document.activeElement !== hoursSelect) {
       const val = mineActive ? mine.hours : drafts[choice.key]?.hours;
@@ -257,6 +279,37 @@ function escapeHtml(str) {
   const div = document.createElement("div");
   div.textContent = str;
   return div.innerHTML;
+}
+
+// ---- Monet status bar ------------------------------------------------------
+
+function renderMonetStatusBar() {
+  const useChoices = CHOICES.filter((c) => c.variant === "use");
+  monetStatusBar.innerHTML = useChoices
+    .map((choice) => {
+      const holder = activeEntriesFor(choice.key)[0];
+      const free = !holder;
+      const lu = lastUsed[choice.monetKey];
+      const subParts = [];
+      if (!free) subParts.push(`In use by ${capitalize(holder.user_name)}`);
+      if (lu) {
+        subParts.push(
+          `Last used by ${capitalize(lu.user_name)} · <span class="ago" data-at="${lu.updated_at}">${formatAgo(lu.updated_at)}</span>`
+        );
+      } else if (free) {
+        subParts.push("Never used yet");
+      }
+      return `
+        <div class="monet-pill ${free ? "status-free" : "status-busy"}">
+          <span class="dot"></span>
+          <div class="monet-pill-text">
+            <span class="monet-pill-title">${choice.monetLabel}</span>
+            <span class="monet-pill-sub">${subParts.join(" · ")}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
 }
 
 // ---- Need banner ------------------------------------------------------
@@ -310,10 +363,15 @@ async function upsertEntry(choice, hours, comment) {
   );
   if (error) {
     console.error(error);
-    showToast("Could not save — please retry.");
-    return;
+    if (error.message && error.message.includes("monet_already_in_use")) {
+      showToast(`${choice.monetLabel || "This"} is already in use by someone else.`);
+      await loadEntries(); // resync in case our local cache was stale
+    } else {
+      showToast("Could not save — please retry.");
+    }
+    return false;
   }
-  if (choice.monetKey) await touchLastUsed(choice.monetKey, comment);
+  return true;
 }
 
 async function deleteEntry(choice, comment) {
@@ -324,9 +382,11 @@ async function deleteEntry(choice, comment) {
   if (error) {
     console.error(error);
     showToast("Could not update — please retry.");
-    return;
+    return false;
   }
+  // "Last used" only updates once the user is done (unchecked), not while still using it.
   if (choice.monetKey) await touchLastUsed(choice.monetKey, comment);
+  return true;
 }
 
 async function touchLastUsed(monetKey, comment) {
@@ -347,6 +407,7 @@ async function touchLastUsed(monetKey, comment) {
 function refreshEverything() {
   refreshAllCards();
   renderNeedBanner();
+  renderMonetStatusBar();
 }
 
 async function loadEntries() {
