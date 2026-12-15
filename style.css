@@ -367,3 +367,81 @@ main {
   z-index: 100;
   transition: opacity 0.2s;
 }
+
+.monet-pill-sub { white-space: normal; overflow-wrap: anywhere; }
+.window { font-size: .84rem; margin-top: 6px; }
+#announce, #inbox article {
+  background: white;
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  margin-bottom: 16px;
+}
+#announce { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+#announce label, #announce > small { grid-column: 1 / -1; }
+#announce label { font-weight: 700; }
+#announce small { font-weight: 400; color: #575d79; }
+#connection { margin-left: 8px; }
+#message, #announce button, #inbox button {
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+#announce button, #inbox button { color: white; background: var(--navy); cursor: pointer; }
+#announce button:disabled { opacity: .5; cursor: default; }
+#inbox {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  width: min(360px, 100% - 32px);
+  max-height: 75vh;
+  overflow: auto;
+  z-index: 110;
+}
+#inbox article { border: 1px solid var(--border); border-top: 4px solid var(--teal); overflow-wrap: anywhere; }
+
+[hidden] { display: none !important; }
+.panel {
+  padding: 20px;
+  margin-top: 20px;
+  border-radius: var(--radius);
+  background: white;
+  box-shadow: var(--shadow);
+}
+.panel h2, #login h1 { font-size: 1.12rem; margin: 0 0 10px; }
+.panel p, #presence { color: #575d79; font-size: .9rem; line-height: 1.5; }
+#login { max-width: 390px; margin: 10vh auto; }
+#login label { margin: 18px 0; }
+.panel label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; min-width: 0; }
+.panel input, .panel select, .panel button, #logout {
+  min-width: 0;
+  font: inherit;
+  border-radius: 8px;
+  padding: 10px;
+  color: inherit;
+  border: 1px solid #cccdd9;
+  background: white;
+}
+.panel button, #logout { font-size: .88rem; cursor:pointer; }
+.panel button:hover, #logout:hover { background: #eef4fa; }
+.panel button:disabled { opacity: .5; cursor: default; }
+#book button, #login button { background: var(--navy); color: white; padding-inline: 20px; }
+#book, .week, .record { display:flex; align-items:center; flex-wrap:wrap; gap: 10px; }
+#book { align-items:end; }
+#book label { flex:auto; }
+.week, .record { justify-content:space-between; }
+.week { margin-top:24px; }
+.record { border-top:1px solid var(--border); font-size:.89rem; padding:12px 0; line-height:1.5; }
+.record .record { border:0; padding:4px 0; }
+#calendar > .record > span { font-weight:600; }
+#calendar > .record > div { color:#515977; }
+#presence { flex:1; min-width:130px; }
+#inbox button { margin: 0 6px 6px 0; }
+@media(max-width:540px) {
+  #book > *, #book label { width:100%; flex-basis:100%; }
+  .panel { padding:16px; }
+}
+.monet-pill.status-reserved .dot { background: var(--orange); }
+.status-reserved .monet-pill-title::after { content: " — Reserved"; color: #98500f; }

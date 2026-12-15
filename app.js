@@ -1,27 +1,31 @@
 // ---- Config -------------------------------------------------------------
 
-const USERS = ["janos", "ilanh", "ilanp", "moshe"];
+const USERS = ["ilanh", "ilanp", "moshe"];
 
 const CHOICES = [
-  { key: "use_monet1", label: "Using Monet 1", badge: "In use", variant: "use", monetKey: "monet1", monetLabel: "Monet 1", hasTimer: true },
-  { key: "use_monet2", label: "Using Monet 2", badge: "In use", variant: "use", monetKey: "monet2", monetLabel: "Monet 2", hasTimer: true },
-  { key: "need_one", label: "Need 1 Monet", badge: "Needed", variant: "need", needLabel: "1 Monet", hasTimer: false },
-  { key: "need_both", label: "Need Both Monets", badge: "Needed", variant: "need", needLabel: "both Monets", hasTimer: false },
+  { key: "use_monet1", label: "Using Monet 1", badge: "In use", variant: "use", monetKey: "monet1", monetLabel: "Monet 1" },
+  { key: "use_monet2", label: "Using Monet 2", badge: "In use", variant: "use", monetKey: "monet2", monetLabel: "Monet 2" },
+  { key: "need_one", label: "Need 1 Monet", badge: "Needed", variant: "need", needLabel: "1 Monet" },
+  { key: "need_both", label: "Need Both Monets", badge: "Needed", variant: "need", needLabel: "both Monets" },
 ];
 
 const HOUR_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 24];
 
-const STORAGE_KEY = "monet_current_user";
+const DEFAULT_HOURS = 6;
 
 // ---- Supabase client ------------------------------------------------------
 
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { storageKey: "monet-team-session" }
+});
 
 // ---- State ----------------------------------------------------------------
 
 let entries = [];          // all rows from monet_entries
 let lastUsed = {};         // monet_key -> { user_name, comment, updated_at }
-let currentUser = localStorage.getItem(STORAGE_KEY) || null;
+let currentUser = null;
+let ready = false;
+const pending = new Map();
 const drafts = {};         // choiceKey -> { comment, hours } local draft before checking
 
 // ---- DOM refs ---------------------------------------------------------
@@ -46,7 +50,7 @@ function showToast(msg) {
 
 function isActive(entry) {
   if (!entry) return false;
-  if (!entry.expires_at) return true; // no time limit set
+  if (!entry.expires_at) return true; // Legacy status set
   return new Date(entry.expires_at).getTime() > Date.now();
 }
 
@@ -85,23 +89,6 @@ function formatAgo(dateStr) {
   return `${totalD}d ago`;
 }
 
-// ---- Identity bar ----------------------------------------------------
-
-function renderIdentityBar() {
-  document.querySelectorAll(".user-btn").forEach((btn) => {
-    btn.classList.toggle("selected", btn.dataset.user === currentUser);
-  });
-}
-
-document.querySelectorAll(".user-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    currentUser = btn.dataset.user;
-    localStorage.setItem(STORAGE_KEY, currentUser);
-    renderIdentityBar();
-    refreshAllCards();
-  });
-});
-
 // ---- Board rendering ------------------------------------------------------
 
 function buildCardSkeleton(choice) {
@@ -109,14 +96,10 @@ function buildCardSkeleton(choice) {
   card.className = `choice-card variant-${choice.variant}`;
   card.dataset.choice = choice.key;
 
-  const hoursMarkup = choice.hasTimer
-    ? `
-      <select class="hours-select">
-        <option value="">No time limit</option>
-        ${HOUR_OPTIONS.map((h) => `<option value="${h}">${h}h</option>`).join("")}
-      </select>
-    `
-    : "";
+  const hoursMarkup = `
+    <select class="hours-select" required aria-label="Duration for ${choice.label}">
+      ${HOUR_OPTIONS.map(h => `<option value="${h}" ${h === DEFAULT_HOURS ? "selected" : ""}>${h}h</option>`).join("")}
+    </select>`;
 
   const lastUsedMarkup = choice.monetKey ? `<div class="last-used"></div>` : "";
 
@@ -144,7 +127,7 @@ function renderBoard() {
     choiceGrid.appendChild(card);
     wireCard(card, choice);
   });
-  renderIdentityBar();
+
   refreshAllCards();
 }
 
@@ -153,52 +136,56 @@ function wireCard(card, choice) {
   const hoursSelect = card.querySelector(".hours-select");
   const commentInput = card.querySelector(".comment-input");
 
-  checkbox.addEventListener("change", async () => {
-    if (!currentUser) {
-      checkbox.checked = false;
-      showToast("Pick your name first.");
-      return;
-    }
-    if (checkbox.checked) {
-      if (choice.variant === "use") {
-        const holder = activeEntriesFor(choice.key)[0];
-        if (holder && holder.user_name !== currentUser) {
-          checkbox.checked = false;
-          showToast(`${capitalize(holder.user_name)} is already using ${choice.monetLabel}.`);
-          return;
-        }
-      }
-      const hours = choice.hasTimer && hoursSelect.value ? Number(hoursSelect.value) : null;
-      const ok = await upsertEntry(choice, hours, commentInput.value.trim());
-      if (!ok) checkbox.checked = false;
+  let debounceTimer;
+  checkbox.addEventListener("change", () => {
+    clearTimeout(debounceTimer);
+    save(choice, checkbox.checked ? "start" : "release", Number(hoursSelect.value), commentInput.value.trim());
+  });
+
+  hoursSelect.addEventListener("change", () => {
+    if (!currentUser) return;
+    const hours = Number(hoursSelect.value);
+    if (isActive(findEntry(currentUser, choice.key))) {
+      clearTimeout(debounceTimer);
+      save(choice, "resize", hours, commentInput.value.trim());
     } else {
-      await deleteEntry(choice, commentInput.value.trim());
+      draft(choice).hours = hours;
     }
   });
 
-  if (hoursSelect) {
-    hoursSelect.addEventListener("change", async () => {
-      if (!currentUser) return;
-      const mine = findEntry(currentUser, choice.key);
-      if (isActive(mine)) {
-        const hours = hoursSelect.value ? Number(hoursSelect.value) : null;
-        await upsertEntry(choice, hours, mine.comment || "");
-      }
-    });
-  }
-
-  let debounceTimer;
   commentInput.addEventListener("input", () => {
-    drafts[choice.key] = { ...(drafts[choice.key] || {}), comment: commentInput.value };
+    const user = currentUser;
+    const entry = findEntry(user, choice.key);
     clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(async () => {
-      if (!currentUser) return;
-      const mine = findEntry(currentUser, choice.key);
-      if (isActive(mine)) {
-        await upsertEntry(choice, mine.hours, commentInput.value.trim());
+    if (!isActive(entry)) {
+      draft(choice).comment = commentInput.value;
+      return;
+    }
+    const comment = commentInput.value.trim();
+    debounceTimer = setTimeout(function commitComment() {
+      if (pending.get(choice.key) === "comment") {
+        debounceTimer = setTimeout(commitComment, 200);
+        return;
+      }
+      const latest = findEntry(user, choice.key);
+      if (user === currentUser && isActive(latest) && latest.id === entry.id && latest.created_at === entry.created_at) {
+        save(choice, "comment", null, comment);
       }
     }, 700);
   });
+}
+
+function draft(choice) {
+  return drafts[currentUser + ":" + choice.key] ??= {};
+}
+
+function intervalLabel(entry) {
+  const format = date => date.toLocaleString("en-GB", {
+    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+  });
+  if (!entry.expires_at) return "Legacy status · end unknown";
+  const end = new Date(entry.expires_at);
+  return format(new Date(end - entry.hours * 3600000)) + " → " + format(end);
 }
 
 function refreshAllCards() {
@@ -217,37 +204,37 @@ function refreshAllCards() {
     const mineActive = isActive(mine);
     const hasUser = Boolean(currentUser);
 
-    const holder = choice.variant === "use" ? activeEntriesFor(choice.key)[0] : null;
+    const holder = choice.monetKey ? occupant(choice.key) : null;
     const blockedByOther = Boolean(holder && holder.user_name !== currentUser);
 
     checkbox.checked = mineActive;
-    checkbox.disabled = !hasUser || blockedByOther;
-    if (hoursSelect) hoursSelect.disabled = !hasUser || blockedByOther;
-    commentInput.disabled = !hasUser || blockedByOther;
+    checkbox.disabled = !ready || pending.has(choice.key) || !hasUser || blockedByOther;
+    if (hoursSelect) hoursSelect.disabled = !ready || pending.has(choice.key) || !hasUser || blockedByOther;
+    commentInput.disabled = !ready || (pending.has(choice.key) && pending.get(choice.key) !== "comment") || !hasUser || blockedByOther;
 
     if (!hasUser) {
       hint.textContent = "Select your name above to update your own status.";
       hint.classList.remove("hidden");
     } else if (blockedByOther) {
-      hint.textContent = `${capitalize(holder.user_name)} is currently using this — wait until they're done.`;
+      hint.textContent = `${capitalize(holder.user_name)} has this slot — wait until they're done.`;
       hint.classList.remove("hidden");
     } else {
       hint.classList.add("hidden");
     }
 
     if (hoursSelect && document.activeElement !== hoursSelect) {
-      const val = mineActive ? mine.hours : drafts[choice.key]?.hours;
-      hoursSelect.value = val ? String(val) : "";
+      const val = mineActive ? mine.hours : draft(choice).hours;
+      hoursSelect.value = String(val || DEFAULT_HOURS);
     }
     if (document.activeElement !== commentInput) {
-      commentInput.value = mineActive ? mine.comment || "" : drafts[choice.key]?.comment || "";
+      commentInput.value = mineActive ? mine.comment || "" : draft(choice).comment || "";
     }
 
     if (lastUsedEl) {
-      const lu = lastUsed[choice.monetKey];
+      const lu = latestUse(choice);
       if (lu) {
         const safeComment = lu.comment ? ` — "${escapeHtml(lu.comment)}"` : "";
-        lastUsedEl.innerHTML = `Last used by <strong>${capitalize(lu.user_name)}</strong> <span class="ago" data-at="${lu.updated_at}">${formatAgo(lu.updated_at)}</span>${safeComment}`;
+        lastUsedEl.innerHTML = `Last used by <strong>${escapeHtml(capitalize(lu.user_name))}</strong> <span class="ago" data-at="${lu.updated_at}">${formatAgo(lu.updated_at)}</span>${safeComment}`;
       } else {
         lastUsedEl.innerHTML = `<span class="muted">No one has used this yet.</span>`;
       }
@@ -260,13 +247,14 @@ function refreshAllCards() {
         const safeComment = e.comment ? escapeHtml(e.comment) : "";
         const timer = e.expires_at
           ? `<span class="timer" data-expires="${e.expires_at}">${formatRemaining(e.expires_at)}</span>`
-          : `<span class="no-limit-tag">no time limit</span>`;
+          : `<span class="no-limit-tag">Legacy status</span>`;
         return `
           <li class="active-item">
             <div class="row1">
               <span>${safeName}</span>
               ${timer}
             </div>
+            <div class="window">${intervalLabel(e)}</div>
             ${safeComment ? `<div class="comment-text">"${safeComment}"</div>` : ""}
           </li>
         `;
@@ -287,20 +275,20 @@ function renderMonetStatusBar() {
   const useChoices = CHOICES.filter((c) => c.variant === "use");
   monetStatusBar.innerHTML = useChoices
     .map((choice) => {
-      const holder = activeEntriesFor(choice.key)[0];
+      const holder = occupant(choice.key);
       const free = !holder;
-      const lu = lastUsed[choice.monetKey];
+      const lu = latestUse(choice);
       const subParts = [];
-      if (!free) subParts.push(`In use by ${capitalize(holder.user_name)}`);
-      if (lu) {
+      if (!free) subParts.push(`${capitalize(holder.user_name)} · ${intervalLabel(holder)}`);
+      if (free && lu) {
         subParts.push(
-          `Last used by ${capitalize(lu.user_name)} · <span class="ago" data-at="${lu.updated_at}">${formatAgo(lu.updated_at)}</span>`
+          `Last used by ${escapeHtml(capitalize(lu.user_name))} · <span class="ago" data-at="${lu.updated_at}">${formatAgo(lu.updated_at)}</span>`
         );
       } else if (free) {
         subParts.push("Never used yet");
       }
       return `
-        <div class="monet-pill ${free ? "status-free" : "status-busy"}">
+        <div class="monet-pill ${free ? "status-free" : holder.starts_at ? "status-reserved" : "status-busy"}">
           <span class="dot"></span>
           <div class="monet-pill-text">
             <span class="monet-pill-title">${choice.monetLabel}</span>
@@ -348,58 +336,56 @@ function renderNeedBanner() {
 
 // ---- Data operations --------------------------------------------------
 
-async function upsertEntry(choice, hours, comment) {
-  const expiresAt = hours ? new Date(Date.now() + hours * 3600 * 1000).toISOString() : null;
-  const { error } = await db.from("monet_entries").upsert(
-    {
-      user_name: currentUser,
-      choice: choice.key,
-      hours,
-      comment: comment || null,
-      expires_at: expiresAt,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "user_name,choice" }
-  );
-  if (error) {
-    console.error(error);
-    if (error.message && error.message.includes("monet_already_in_use")) {
-      showToast(`${choice.monetLabel || "This"} is already in use by someone else.`);
-      await loadEntries(); // resync in case our local cache was stale
-    } else {
-      showToast("Could not save — please retry.");
+async function save(choice, action, hours, comment) {
+  const user = currentUser;
+  const mine = findEntry(user, choice.key);
+  if (!ready || !user || pending.has(choice.key)) return;
+  const start = action === "start";
+  const held = choice.monetKey && occupant(choice.key);
+  const occupied = held && held.user_name !== user;
+  if (start ? isActive(mine) || occupied : !isActive(mine)) {
+    refreshEverything();
+    return;
+  }
+  const now = new Date();
+  const values = { comment: comment || null };
+  if (start || action === "resize") {
+    if (!HOUR_OPTIONS.includes(hours)) {
+      showToast("Choose a duration.");
+      refreshEverything();
+      return;
     }
-    return false;
+    const since = start ? now.getTime() : Date.parse(mine.expires_at) - mine.hours * 3600000;
+    const end = since + hours * 3600000;
+    if (end <= now.getTime() || !Number.isFinite(end)) {
+      showToast("Choose a longer duration or uncheck to release.");
+      document.activeElement.blur();
+      refreshEverything();
+      return;
+    }
+    values.hours = hours;
   }
-  return true;
-}
-
-async function deleteEntry(choice, comment) {
-  const { error } = await db
-    .from("monet_entries")
-    .delete()
-    .match({ user_name: currentUser, choice: choice.key });
-  if (error) {
-    console.error(error);
-    showToast("Could not update — please retry.");
-    return false;
+  pending.set(choice.key, action);
+  refreshAllCards();
+  try {
+    const table = db.from("monet_entries");
+    const request = !mine
+      ? table.insert({ user_name: user, choice: choice.key, ...values })
+      : (action === "release" ? table.delete() : table.update(values))
+          .eq("id", mine.id).eq("updated_at", mine.updated_at);
+    if (mine && !start && mine.expires_at) request.gt("expires_at", now.toISOString());
+    const { error, data } = await request.select("id");
+    if (error || data?.length !== 1) {
+      showToast(error?.message?.includes("slot_taken") ? "Overlaps a reservation. Choose a shorter duration." : error?.message?.includes("monet_already_in_use")
+        ? "Already in use." : "Status changed or save failed. Check and retry.");
+    } else {
+      delete drafts[user + ":" + choice.key];
+    }
+  } finally {
+    await loadEntries();
+    pending.delete(choice.key);
+    refreshEverything();
   }
-  // "Last used" only updates once the user is done (unchecked), not while still using it.
-  if (choice.monetKey) await touchLastUsed(choice.monetKey, comment);
-  return true;
-}
-
-async function touchLastUsed(monetKey, comment) {
-  const { error } = await db.from("monet_last_used").upsert(
-    {
-      monet_key: monetKey,
-      user_name: currentUser,
-      comment: comment || null,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "monet_key" }
-  );
-  if (error) console.error(error);
 }
 
 // ---- Initial load + realtime ------------------------------------------
@@ -407,52 +393,62 @@ async function touchLastUsed(monetKey, comment) {
 function refreshEverything() {
   refreshAllCards();
   renderNeedBanner();
-  renderMonetStatusBar();
+  if (ready) {
+    renderMonetStatusBar();
+    renderTeam();
+  }
 }
 
+let revision = 0;
 async function loadEntries() {
-  const [{ data: entryData, error: entryErr }, { data: luData, error: luErr }] = await Promise.all([
+  const token = ++revision;
+  const result = await Promise.all([
     db.from("monet_entries").select("*"),
     db.from("monet_last_used").select("*"),
+    db.from("monet_bookings").select("*").gt("ends_at", new Date().toISOString()).order("starts_at"),
+    db.from("monet_queue").select("*").order("joined_at").order("id"),
+    db.from("monet_history").select("*").order("started_at", {ascending:false}).order("id", {ascending:false}).range(historyOffset, historyOffset+20)
   ]);
-  if (entryErr || luErr) {
-    console.error(entryErr || luErr);
-    showToast("Could not load data.");
+  if (token !== revision) return;
+  ready = !result.some(r => r.error);
+  if (!ready) {
+    refreshAllCards();
+    monetStatusBar.textContent = "Status unavailable · retrying…";
     return;
   }
-  entries = entryData || [];
-  lastUsed = Object.fromEntries((luData || []).map((row) => [row.monet_key, row]));
+  const [rows, last, slots, queue, logs] = result.map(r => r.data);
+  entries = rows;
+  lastUsed = Object.fromEntries(last.map(row => [row.monet_key, row]));
+  bookings = slots;
+  waiting = queue;
+  historyRows = logs;
   refreshEverything();
 }
 
-function applyRealtimeChange(payload) {
-  if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
-    const idx = entries.findIndex((e) => e.id === payload.new.id);
-    if (idx >= 0) entries[idx] = payload.new;
-    else entries.push(payload.new);
-  } else if (payload.eventType === "DELETE") {
-    entries = entries.filter((e) => e.id !== payload.old.id);
+function latestUse(choice) {
+  let latest = lastUsed[choice.monetKey];
+  for (const row of entries) {
+    if (row.choice !== choice.key || isActive(row)) continue;
+    if (!latest || Date.parse(row.expires_at) > Date.parse(latest.updated_at)) {
+      latest = { ...row, updated_at: row.expires_at };
+    }
   }
-  refreshEverything();
+  return latest;
 }
 
-function applyLastUsedChange(payload) {
-  if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
-    lastUsed[payload.new.monet_key] = payload.new;
+function startBoard() {
+  renderBoard();
+  loadEntries();
+  const channel = db.channel("monet_status");
+  for (const table of ["monet_entries","monet_last_used","monet_bookings","monet_queue","monet_history"]) {
+    channel.on("postgres_changes", { event: "*", schema: "public", table }, loadEntries);
   }
-  refreshEverything();
+  channel.subscribe(status => { if (status === "SUBSCRIBED") loadEntries(); });
+  window.addEventListener("online", loadEntries);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadEntries(); });
+  setInterval(loadEntries, 60000);
+  setInterval(refreshEverything, 5000);
 }
-
-db.channel("monet_entries_changes")
-  .on("postgres_changes", { event: "*", schema: "public", table: "monet_entries" }, applyRealtimeChange)
-  .subscribe();
-
-db.channel("monet_last_used_changes")
-  .on("postgres_changes", { event: "*", schema: "public", table: "monet_last_used" }, applyLastUsedChange)
-  .subscribe();
-
-// Full re-render every 5s (catches expirations, refreshes banner)
-setInterval(refreshEverything, 5000);
 
 // Per-second countdown text update on visible timers
 setInterval(() => {
@@ -463,9 +459,3 @@ setInterval(() => {
     el.textContent = formatAgo(el.dataset.at);
   });
 }, 1000);
-
-// ---- Boot -----------------------------------------------------------------
-
-if (currentUser && !USERS.includes(currentUser)) currentUser = null;
-renderBoard();
-loadEntries();
