@@ -21,7 +21,9 @@ const path = require('node:path');
             return {
               on(type, filter, fn) {
                 if(type === 'presence') this.sync = fn;
-                else bus.onmessage = e => fn(e.data);
+                else bus.addEventListener('message', e => {
+                  if (type !== 'broadcast' || filter.event === e.data.event) fn(e.data);
+                });
                 return this;
               },
               presenceState(){return {test:this.profile ? [this.profile] : []}},
@@ -92,6 +94,7 @@ const path = require('node:path');
     await a.click('#announce button');
     await b.waitForSelector('#inbox p');
     assert.equal(await b.textContent('#inbox p'),'<b>Monet 1?</b>');
+    await a.waitForFunction(()=>document.querySelector('#delivery-status').textContent === 'Displayed on another tab.');
     assert.equal(await b.locator('#inbox b').count(),0);
     assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth),375);
     await b.click('#inbox button');
@@ -120,6 +123,12 @@ const path = require('node:path');
     assert.equal(await visitor.locator('#login').count(),0);
     assert(await visitor.locator('main').isVisible());
     assert.equal(await visitor.locator('[data-user=moshe]').getAttribute('aria-pressed'),'true');
+    await b.close();
+    await visitor.close();
+    await a.fill('#message','Only one tab');
+    await a.click('#announce button');
+    await a.waitForFunction(() => document.querySelector('#delivery-status').textContent.includes('no other tab'),
+      {}, {timeout:8000});
     assert.deepEqual(errors,[]);
     console.log('Two tabs OK');
   } finally { await browser.close(); }

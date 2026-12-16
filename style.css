@@ -379,6 +379,8 @@ main {
 }
 #announce { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 #announce label, #announce > small { grid-column: 1 / -1; }
+#delivery-status { grid-column: 1 / -1; margin: 0; font-size: .9rem; font-weight: 600; }
+#delivery-status:empty { display: none; }
 #announce label { font-weight: 700; }
 #announce small { font-weight: 400; color: #575d79; }
 #connection { margin-left: 8px; }

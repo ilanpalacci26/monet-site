@@ -2,10 +2,12 @@ const form = document.querySelector("#announce");
 const message = document.querySelector("#message");
 const send = form.querySelector("button");
 const connection = document.querySelector("#connection");
+const deliveryStatus = document.querySelector("#delivery-status");
 const inbox = document.querySelector("#inbox");
 const pageTitle = document.title;
 let connected = false;
 let sending = false;
+let latestSend;
 
 function updateSend() {
   send.disabled = !connected || sending || !currentUser || !message.value.trim();
@@ -22,6 +24,19 @@ function receive({ payload }) {
       !payload.text.trim() || payload.text.length > 280) return;
 
   popup(capitalize(payload.user), payload.text);
+  if (typeof payload.id === "string" && payload.id.length === 36) {
+    void announcements.send({
+      type: "broadcast",
+      event: "notice-received",
+      payload: { id: payload.id }
+    }).catch(() => {});
+  }
+}
+
+function confirmDelivery({ payload }) {
+  if (!latestSend || payload?.id !== latestSend.id) return;
+  latestSend.delivered = true;
+  deliveryStatus.textContent = "Displayed on another tab.";
 }
 
 function popup(title, text, action) {
@@ -63,6 +78,7 @@ function startChannels() {
     config: { broadcast: { ack: true, self: false }, presence: { enabled: true } }
   })
     .on("broadcast", {event:"notice"}, receive)
+    .on("broadcast", {event:"notice-received"}, confirmDelivery)
     .on("presence", {event:"sync"}, renderPresence);
   announcements.subscribe(status => {
     connected = status === "SUBSCRIBED";
@@ -76,16 +92,26 @@ message.addEventListener("input", updateSend);
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (send.disabled) return;
-  const payload = { user: currentUser, text: message.value.trim() };
+  const payload = { id: crypto.randomUUID(), user: currentUser, text: message.value.trim() };
+  const delivery = { id: payload.id, delivered: false };
+  latestSend = delivery;
+  deliveryStatus.textContent = "Sending…";
   sending = true;
   updateSend();
   try {
     const result = await announcements.send({ type: "broadcast", event: "notice", payload });
-    if (result !== "ok") throw new Error(result);
+    if (result !== "ok" && !delivery.delivered) throw new Error(result);
     if (message.value.trim() === payload.text) message.value = "";
-    showToast("Announcement sent.");
+    if (!delivery.delivered) {
+      deliveryStatus.textContent = "Sent · waiting for another tab.";
+      setTimeout(() => {
+        if (latestSend === delivery && !delivery.delivered) {
+          deliveryStatus.textContent = "Sent · no other tab has confirmed receipt.";
+        }
+      }, 5000);
+    }
   } catch {
-    showToast("Send unconfirmed. Check your connection.");
+    if (!delivery.delivered) deliveryStatus.textContent = "Send unconfirmed. Check your connection.";
   } finally {
     sending = false;
     updateSend();

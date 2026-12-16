@@ -36,7 +36,8 @@
     <label for="message">Team announcement <small id="connection">Connecting…</small></label>
     <input id="message" required maxlength="280" autocomplete="off" placeholder="Message all connected tabs" />
     <button disabled>Send</button>
-    <small>Visible to anyone with the board open. Avoid sensitive information.</small>
+    <small>Displays a popup on other connected tabs. Avoid sensitive information.</small>
+    <p id="delivery-status" role="status"></p>
   </form>
   <p class="intro muted">Choose a duration before checking a box. Default 6h. Times are local. Changing the duration keeps the original start time.</p>
 
@@ -74,7 +75,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
-<script src="announcements.js"></script>
+<script src="announcements.js?v=3"></script>
 <script src="team.js"></script>
 </body>
 </html>
