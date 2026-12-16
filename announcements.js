@@ -7,36 +7,32 @@ const inbox = document.querySelector("#inbox");
 const pageTitle = document.title;
 let connected = false;
 let sending = false;
-let latestSend;
+const announcementBanner = document.querySelector("#announcement-banner");
+let latestPublishedAt = "";
 
 function updateSend() {
-  send.disabled = !connected || sending || !currentUser || !message.value.trim();
-  connection.textContent = !connected ? "Disconnected" :
-    !currentUser ? "Pick your name to send" : "Sending as " + capitalize(currentUser);
+  send.disabled = sending || !currentUser || !message.value.trim();
+  connection.textContent = currentUser ? "Publishing as " + capitalize(currentUser) : "Choose your name to publish";
 }
 
 function updateTitle() {
   document.title = inbox.childElementCount ? "(" + inbox.childElementCount + ") " + pageTitle : pageTitle;
 }
 
-function receive({ payload }) {
-  if (!USERS.includes(payload?.user) || typeof payload.text !== "string" ||
-      !payload.text.trim() || payload.text.length > 280) return;
-
-  popup(capitalize(payload.user), payload.text);
-  if (typeof payload.id === "string" && payload.id.length === 36) {
-    void announcements.send({
-      type: "broadcast",
-      event: "notice-received",
-      payload: { id: payload.id }
-    }).catch(() => {});
-  }
+function displayAnnouncement(row) {
+  if (!row || row.published_at < latestPublishedAt) return;
+  latestPublishedAt = row.published_at;
+  const time = new Date(row.published_at).toLocaleString([], {
+    day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"
+  });
+  document.querySelector("#announcement-author").textContent = capitalize(row.user_name) + " · " + time;
+  document.querySelector("#announcement-text").textContent = row.message;
+  announcementBanner.hidden = false;
 }
 
-function confirmDelivery({ payload }) {
-  if (!latestSend || payload?.id !== latestSend.id) return;
-  latestSend.delivered = true;
-  deliveryStatus.textContent = "Displayed on another tab.";
+async function loadAnnouncement() {
+  const {data,error} = await db.from("monet_announcement").select("*").maybeSingle();
+  if (!error) displayAnnouncement(data);
 }
 
 function popup(title, text, action) {
@@ -75,11 +71,12 @@ function trackPresence() {
 
 function startChannels() {
   announcements = db.channel("monet-board-v2", {
-    config: { broadcast: { ack: true, self: false }, presence: { enabled: true } }
+    config: { presence: { enabled: true } }
   })
-    .on("broadcast", {event:"notice"}, receive)
-    .on("broadcast", {event:"notice-received"}, confirmDelivery)
     .on("presence", {event:"sync"}, renderPresence);
+  loadAnnouncement();
+  setInterval(loadAnnouncement,15000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadAnnouncement(); });
   announcements.subscribe(status => {
     connected = status === "SUBSCRIBED";
     updateSend();
@@ -92,26 +89,20 @@ message.addEventListener("input", updateSend);
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (send.disabled) return;
-  const payload = { id: crypto.randomUUID(), user: currentUser, text: message.value.trim() };
-  const delivery = { id: payload.id, delivered: false };
-  latestSend = delivery;
-  deliveryStatus.textContent = "Sending…";
+  const content = message.value.trim();
   sending = true;
+  deliveryStatus.textContent = "Publishing…";
   updateSend();
   try {
-    const result = await announcements.send({ type: "broadcast", event: "notice", payload });
-    if (result !== "ok" && !delivery.delivered) throw new Error(result);
-    if (message.value.trim() === payload.text) message.value = "";
-    if (!delivery.delivered) {
-      deliveryStatus.textContent = "Sent · waiting for another tab.";
-      setTimeout(() => {
-        if (latestSend === delivery && !delivery.delivered) {
-          deliveryStatus.textContent = "Sent · no other tab has confirmed receipt.";
-        }
-      }, 5000);
-    }
+    const {data,error} = await db.from("monet_announcement").upsert({
+      id:true, user_name:currentUser, message:content
+    }).select("*").single();
+    if (error || !data) throw error || new Error("No announcement saved");
+    displayAnnouncement(data);
+    if (message.value.trim() === content) message.value = "";
+    deliveryStatus.textContent = "Published at the top of the board.";
   } catch {
-    if (!delivery.delivered) deliveryStatus.textContent = "Send unconfirmed. Check your connection.";
+    deliveryStatus.textContent = "Could not publish. Check your connection and retry.";
   } finally {
     sending = false;
     updateSend();

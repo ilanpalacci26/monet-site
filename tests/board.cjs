@@ -38,7 +38,12 @@ const path = require('node:path');
               update(row) { this.value = {...JSON.parse(localStorage[table])[0],...row}; return this; },
               delete() { this.value = null; return this; },
               eq() { return this; },
-              upsert(row) { localStorage[table] = JSON.stringify([row]); return {}; },
+              upsert(row) {
+                this.value = {...row,published_at:new Date().toISOString()};
+                return this;
+              },
+              maybeSingle() { return {data:this.data?.[0] || null}; },
+              single() { return {data:JSON.parse(localStorage[table])[0]}; },
               order(){return this},gt(){return this},range(){return this},
               select() {
                 if ('value' in this) {
@@ -53,7 +58,8 @@ const path = require('node:path');
                   }
                   localStorage[table] = JSON.stringify(this.value ? [this.value] : []);
                   statusBus.postMessage({});
-                  return {data:[{id:1}]};
+                  this.data = [{id:1}];
+                  return this;
                 }
                 this.data = JSON.parse(localStorage[table] || '[]'); return this;
               }
@@ -69,7 +75,9 @@ const path = require('node:path');
       await p.goto('https://board.test/');
     }
     await a.waitForSelector('.monet-pill');
+    await a.locator('.calendar-day').nth(1).locator('.calendar-slot:enabled').first().click();
     assert(await a.locator('#book button').isDisabled());
+    await a.keyboard.press('Escape');
     assert(await a.locator('main').isVisible());
     await a.click('[data-user=ilanp]');
     await b.click('[data-user=moshe]');
@@ -81,6 +89,7 @@ const path = require('node:path');
     await a.evaluate(()=>refreshEverything());
     await a.locator('.my-checkbox').first().click();
     await b.waitForSelector('.status-busy');
+    await b.waitForSelector('#calendar .calendar-event.active',{state:'attached'});
     const row = () => a.evaluate(()=>JSON.parse(localStorage.monet_entries)[0]);
     const first = await row();
     assert.equal(Date.parse(first.expires_at)-Date.parse(first.created_at),10800000);
@@ -92,12 +101,13 @@ const path = require('node:path');
     assert.equal(Date.parse((await row()).expires_at)-Date.parse(first.created_at),21600000);
     await a.fill('#message','<b>Monet 1?</b>');
     await a.click('#announce button');
-    await b.waitForSelector('#inbox p');
-    assert.equal(await b.textContent('#inbox p'),'<b>Monet 1?</b>');
-    await a.waitForFunction(()=>document.querySelector('#delivery-status').textContent === 'Displayed on another tab.');
-    assert.equal(await b.locator('#inbox b').count(),0);
+    await b.waitForSelector('#announcement-banner');
+    assert.equal(await b.textContent('#announcement-text'),'<b>Monet 1?</b>');
+    assert.match(await a.textContent('#delivery-status'),/Published/);
+    assert.equal(await b.locator('#announcement-banner b').count(),0);
     assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth),375);
-    await b.click('#inbox button');
+    await b.reload();
+    assert.equal(await b.textContent('#announcement-text'),'<b>Monet 1?</b>');
     await b.locator('#queues button').first().click();
     await b.waitForSelector('#queues button:text("Leave")');
     await a.evaluate(()=>{
@@ -112,23 +122,24 @@ const path = require('node:path');
     await a.locator('.my-checkbox').first().click();
     await b.waitForSelector('.status-busy',{state:'detached'});
     await b.waitForSelector('#inbox p:text("is free")');
-    await a.fill('#book input','2032-03-11T09:00');
+    assert.equal(await a.locator('.calendar-day').count(),2);
+    await a.locator('.calendar-day').nth(1).locator('button.calendar-slot:enabled').first().click();
+    assert(await a.locator('#reservation').isVisible());
+    assert.equal(await a.locator('#book [name=hours]').inputValue(),'6');
     await a.click('#book button');
-    await a.waitForSelector('#calendar button:text("Cancel")');
-    await a.click('#calendar button');
-    await a.waitForSelector('#calendar button',{state:'detached'});
+    const booking = a.locator('#calendar .calendar-event.booked');
+    await booking.waitFor({state:'attached'});
+    await booking.click();
+    await a.click('#cancel-reservation');
+    await booking.waitFor({state:'detached'});
     const visitor = await ctx.newPage();
     await visitor.goto('https://board.test/');
     await visitor.waitForSelector('#monet-status-bar .monet-pill');
     assert.equal(await visitor.locator('#login').count(),0);
     assert(await visitor.locator('main').isVisible());
     assert.equal(await visitor.locator('[data-user=moshe]').getAttribute('aria-pressed'),'true');
-    await b.close();
-    await visitor.close();
-    await a.fill('#message','Only one tab');
-    await a.click('#announce button');
-    await a.waitForFunction(() => document.querySelector('#delivery-status').textContent.includes('no other tab'),
-      {}, {timeout:8000});
+    await visitor.waitForSelector('#announcement-banner');
+    assert.equal(await visitor.textContent('#announcement-text'),'<b>Monet 1?</b>');
     assert.deepEqual(errors,[]);
     console.log('Two tabs OK');
   } finally { await browser.close(); }

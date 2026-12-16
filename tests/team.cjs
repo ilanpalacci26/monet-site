@@ -12,7 +12,7 @@ const rows = async sql => (await db.query(sql)).rows;
  create table monet_last_used(monet_key text primary key,user_name text,updated_at timestamptz,comment text);
  create publication supabase_realtime for table monet_entries,monet_last_used;
  `);
- for (const file of ['20261215120000_monet_duration','20261215121000_team']) {
+ for (const file of ['20261215120000_monet_duration','20261215121000_team','20261216120000_monet_announcement']) {
    await db.exec(readFileSync('supabase/migrations/'+file+'.sql','utf8'));
  }
  await db.exec('set role anon');
@@ -37,5 +37,9 @@ const rows = async sql => (await db.query(sql)).rows;
  assert.equal((await rows('select * from monet_queue')).length,0);
  assert.equal((await rows('select * from monet_history')).length,2);
  await assert.rejects(db.exec('delete from monet_history'), /permission denied/);
+ await db.exec("insert into monet_announcement(id,user_name,message) values (true,'ilanp','Hello')");
+ await db.exec("insert into monet_announcement(id,user_name,message) values (true,'moshe','Updated') on conflict(id) do update set user_name=excluded.user_name,message=excluded.message");
+ assert.deepEqual(await rows('select user_name,message from monet_announcement'),[{user_name:'moshe',message:'Updated'}]);
+ await assert.rejects(db.exec("update monet_announcement set message='  '"),/check constraint/);
  console.log('Roster validation, history, queue and bookings OK');
 })().catch(e=>{console.error(e.message,e.where,e.detail);process.exitCode=1}).finally(()=>db.close());

@@ -444,7 +444,13 @@ function startBoard() {
   for (const table of ["monet_entries","monet_last_used","monet_bookings","monet_queue","monet_history"]) {
     channel.on("postgres_changes", { event: "*", schema: "public", table }, loadEntries);
   }
-  channel.subscribe(status => { if (status === "SUBSCRIBED") loadEntries(); });
+  channel.on("postgres_changes", { event: "*", schema: "public", table: "monet_announcement" }, loadAnnouncement);
+  channel.subscribe(status => {
+    if (status === "SUBSCRIBED") {
+      loadEntries();
+      loadAnnouncement();
+    }
+  });
   window.addEventListener("online", loadEntries);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) loadEntries(); });
   setInterval(loadEntries, 60000);

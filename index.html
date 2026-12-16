@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Monet Status Board</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎨</text></svg>" />
-<link rel="stylesheet" href="style.css" />
+<link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
 
@@ -16,6 +16,10 @@
 </header>
 
 <div class="status-banners">
+  <section id="announcement-banner" role="status" hidden>
+    <strong id="announcement-author"></strong>
+    <p id="announcement-text"></p>
+  </section>
   <div id="need-banner" class="need-banner hidden"></div>
 </div>
 
@@ -33,10 +37,10 @@
   <div id="monet-status-bar" class="monet-status-bar"></div>
 
   <form id="announce">
-    <label for="message">Team announcement <small id="connection">Connecting…</small></label>
-    <input id="message" required maxlength="280" autocomplete="off" placeholder="Message all connected tabs" />
-    <button disabled>Send</button>
-    <small>Displays a popup on other connected tabs. Avoid sensitive information.</small>
+    <label for="message">Team announcement <small id="connection"></small></label>
+    <input id="message" required maxlength="280" autocomplete="off" placeholder="Message for the top of the board" />
+    <button disabled>Publish</button>
+    <small>The latest message is visible to everyone who opens the board.</small>
     <p id="delivery-status" role="status"></p>
   </form>
   <p class="intro muted">Choose a duration before checking a box. Default 6h. Times are local. Changing the duration keeps the original start time.</p>
@@ -46,21 +50,15 @@
   </div>
 
   <section class="panel">
+    <h2>Reservation calendar</h2>
+    <p>Pick a free slot to reserve it. When you start using the Monet, check in above.</p>
+    <div class="calendar-legend"><span class="legend-booked">Reserved</span><span class="legend-active">In use</span></div>
+    <div id="calendar"></div>
+  </section>
+  <section class="panel">
     <h2>Waiting list</h2>
     <p>Join for a notification when a Monet becomes available. The list is advisory. Reservations take priority.</p>
     <div id="queues"></div>
-  </section>
-  <section class="panel">
-    <h2>Reservation calendar</h2>
-    <p>Reserve a slot, then check in above when you start. Only checked-in time counts toward usage.</p>
-    <form id="book">
-      <label>Resource<select name="choice"><option value="use_monet1">Monet 1</option><option value="use_monet2">Monet 2</option></select></label>
-      <label>Starts locally<input type="datetime-local" name="starts" required></label>
-      <label>Duration<select name="hours"></select></label>
-      <button>Reserve</button>
-    </form>
-    <div class="week"><button id="prev" aria-label="Previous week">‹</button><strong id="week-label"></strong><button id="next" aria-label="Next week">›</button></div>
-    <div id="calendar"></div>
   </section>
   <section class="panel">
     <h2>Usage history</h2>
@@ -69,13 +67,30 @@
   </section>
 </main>
 
+<dialog id="reservation" aria-labelledby="reservation-title">
+  <header><h2 id="reservation-title"></h2><button id="close-reservation" type="button" aria-label="Close">×</button></header>
+  <form id="book">
+    <label>Name<select name="member" required></select></label>
+    <label>Monet<select name="choice"><option value="use_monet1">Monet 1</option><option value="use_monet2">Monet 2</option></select></label>
+    <label>Starts locally<input type="datetime-local" name="starts" required></label>
+    <label>Duration<select name="hours"></select></label>
+    <p id="reservation-end"></p>
+    <button type="submit" class="calendar-primary">Reserve</button>
+  </form>
+  <div id="reservation-details" hidden>
+    <p id="reservation-summary"></p>
+    <button id="cancel-reservation" type="button">Cancel reservation</button>
+  </div>
+  <p id="reservation-status" role="status"></p>
+</dialog>
+
 <div id="toast" role="status" class="toast hidden"></div>
 <aside id="inbox" aria-live="polite" aria-label="Team announcements"></aside>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js"></script>
-<script src="announcements.js?v=3"></script>
-<script src="team.js"></script>
+<script src="app.js?v=4"></script>
+<script src="announcements.js?v=4"></script>
+<script src="team.js?v=4"></script>
 </body>
 </html>

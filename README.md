@@ -10,7 +10,7 @@ including sensitive information in comments or announcements.
   Changing duration keeps the original start. Editing a comment keeps the end.
   The owner receives a reminder during the last 15 minutes and can extend to
   the next supported duration up to 24 hours, subject to other reservations.
-- Reserve future time in the weekly calendar. Times use your browser's zone.
+- Click a free slot in the two-day calendar to reserve it. Times use your browser's zone.
   A booking blocks other users. Check in separately to record use. Choose a
   duration that fits before the next person's booking. Early release clears
   the owner's current reservation. Cancel future reservations in the calendar.
@@ -20,9 +20,9 @@ including sensitive information in comments or announcements.
 - History measures declared sessions, not machine activity. It includes timed
   rows still present at migration and sessions recorded since. Older deleted
   sessions cannot be reconstructed. The end is release time or timer expiry.
-- Presence deduplicates connected tabs by member. Popups go to other connected
-  tabs using Supabase Realtime. No chat history or delivery guarantee.
-  Suspended tabs can miss notices. Timers refresh on return.
+- Presence deduplicates connected tabs by member. The latest team announcement
+  is stored in Supabase and shown at the top of the board. Publishing a new
+  announcement replaces the previous one.
 
 ## Local tests
 
@@ -36,7 +36,7 @@ databases and a two-tab browser with simulated Supabase Realtime.
 
 ## Deployment
 
-Apply both migrations under supabase/migrations in timestamp order. They
+Apply the migrations under supabase/migrations in timestamp order. They
 require the existing monet_entries, monet_last_used and
 trg_enforce_single_monet_holder, plus the supabase_realtime publication.
 Keep public channels enabled for the board's announcements and presence.

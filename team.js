@@ -1,9 +1,6 @@
 let bookings = [], waiting = [], historyRows = [];
 let historyOffset = 0;
 const $ = selector => document.querySelector(selector);
-const week = new Date();
-week.setHours(0,0,0,0);
-week.setDate(week.getDate() - (week.getDay() + 6) % 7);
 const resources = CHOICES.filter(c => c.monetKey);
 const label = key => resources.find(r => r.key === key).monetLabel;
 const stamp = date => new Date(date).toLocaleString("en-GB", {
@@ -48,55 +45,249 @@ async function write(request) {
   return !error && data?.length;
 }
 
+const calendar = $("#calendar");
+const reservation = $("#reservation");
 const book = $("#book");
-for (const h of HOUR_OPTIONS) book.elements.hours.add(new Option(h + "h", h, false, h === DEFAULT_HOURS));
-book.onsubmit = async e => {
-  e.preventDefault();
-  if (!currentUser || !ready) return;
-  const date = new Date(book.elements.starts.value);
-  if (!(date > new Date())) return showToast("Choose a future time.");
-  book.querySelector("button").disabled = true;
-  try {
-    const ok = await write(db.from("monet_bookings").insert({
-      user_name:currentUser, choice:book.elements.choice.value, starts_at:date.toISOString(), hours:Number(book.elements.hours.value)
-    }));
-    if (ok) {
-      week.setTime(date.getTime());
-      shiftWeek(-((date.getDay()+6)%7));
-      showToast("Reservation saved.");
-    }
-  } finally { book.querySelector("button").disabled = !currentUser || !ready; }
-};
+const reservationStatus = $("#reservation-status");
+const reserve = book.querySelector("[type=submit]");
+const cancelReservation = $("#cancel-reservation");
+const SLOT_MS = 30 * 60000;
+const HOUR_MS = 3600000;
+let calendarVersion;
+let presetStart;
+let selectedBooking;
+let savingReservation = false;
 
-function shiftWeek(days) {
-  week.setDate(week.getDate()+days);
-  week.setHours(0,0,0,0);
-  renderCalendar();
+book.elements.member.add(new Option("Choose your name",""));
+for (const user of USERS) book.elements.member.add(new Option(capitalize(user),user));
+for (const h of HOUR_OPTIONS) book.elements.hours.add(new Option(h + "h",h));
+
+function localInput(date) {
+  return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
-$("#prev").onclick = () => shiftWeek(-7);
-$("#next").onclick = () => shiftWeek(7);
+
+function dateInTwoDays(date = new Date()) {
+  const end = new Date(date);
+  end.setHours(0,0,0,0);
+  end.setDate(end.getDate()+2);
+  return end;
+}
+
+function calendarEvents() {
+  return [
+    ...bookings.map(row => ({row,kind:"booked",start:Date.parse(row.starts_at),end:Date.parse(row.ends_at)})),
+    ...entries.filter(row => row.choice.startsWith("use_") && isActive(row)).map(row => ({
+      row,kind:"active",start:row.expires_at && row.hours
+        ? Date.parse(row.expires_at)-row.hours*HOUR_MS : Date.parse(row.created_at),
+      end:row.expires_at ? Date.parse(row.expires_at) : Infinity
+    }))
+  ];
+}
+
+function freeFor(events, start, hours) {
+  return !events.some(event => start < event.end && start+hours*HOUR_MS > event.start);
+}
+
+function bookingStart() {
+  const value = book.elements.starts.value;
+  return presetStart && localInput(presetStart) === value ? presetStart : new Date(value);
+}
+
+function updateReservation() {
+  const start = bookingStart();
+  const hours = Number(book.elements.hours.value);
+  const end = new Date(+start+hours*HOUR_MS);
+  $("#reservation-end").textContent = Number.isFinite(+end) ? "Ends " + stamp(end) : "";
+  const inRange = start > new Date() && start < dateInTwoDays();
+  const events = calendarEvents().filter(event => event.row.choice === book.elements.choice.value);
+  const free = inRange && freeFor(events,+start,hours);
+  reserve.disabled = savingReservation || !ready || !book.elements.member.value || !free;
+  reservationStatus.textContent = !inRange ? "Choose a future time today or tomorrow." :
+    !free ? "This overlaps an existing reservation or session. Choose another time or a shorter duration." : "";
+  return free;
+}
+
+function openReservation(resource, start, events) {
+  if (!ready || !(start > new Date()) || !freeFor(events,+start,1)) return;
+  selectedBooking = null;
+  presetStart = start;
+  $("#reservation-title").textContent = "Reserve " + resource.monetLabel;
+  $("#reservation-details").hidden = true;
+  book.hidden = false;
+  book.elements.member.value = currentUser || "";
+  book.elements.choice.value = resource.key;
+  book.elements.starts.min = localInput(new Date(Math.ceil((Date.now()+1)/60000)*60000));
+  book.elements.starts.max = localInput(new Date(+dateInTwoDays()-60000));
+  book.elements.starts.value = localInput(start);
+  const options = HOUR_OPTIONS.filter(h => h <= DEFAULT_HOURS && freeFor(events,+start,h));
+  book.elements.hours.value = String(options.at(-1) || DEFAULT_HOURS);
+  updateReservation();
+  reservation.showModal();
+}
+
+function timeLabel(milliseconds) {
+  return new Date(milliseconds).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+}
+
+function openEvent(event, resource) {
+  selectedBooking = event.kind === "booked" ? event.row : null;
+  $("#reservation-title").textContent = resource.monetLabel + " · " +
+    (selectedBooking ? "Reserved" : "In use");
+  $("#reservation-summary").textContent = capitalize(event.row.user_name) + " · " +
+    stamp(event.start) + " → " + (Number.isFinite(event.end) ? stamp(event.end) : "End unknown");
+  reservationStatus.textContent = "";
+  book.hidden = true;
+  $("#reservation-details").hidden = false;
+  cancelReservation.hidden = !selectedBooking || selectedBooking.user_name !== currentUser;
+  reservation.showModal();
+}
 
 function renderCalendar() {
-  const grid = $("#calendar");
-  grid.replaceChildren();
-  $("#week-label").textContent = "Week of " + week.toLocaleDateString("en-GB", {day:"numeric",month:"long",year:"numeric"});
-  const day = new Date(week);
-  for (let i=0;i<7;i++) {
+  const now = new Date();
+  const today = new Date(now);
+  today.setHours(0,0,0,0);
+  const events = calendarEvents();
+  const version = JSON.stringify([Math.floor(+now/60000),ready,events.map(event =>
+    [event.row.id,event.row.choice,event.row.user_name,event.kind,event.start,event.end])]);
+  if (version === calendarVersion) return;
+  calendarVersion = version;
+
+  const scroll = Array.from(calendar.querySelectorAll(".calendar-scroll"), pane => pane.scrollTop);
+  const focusKey = document.activeElement?.dataset.slot;
+  const panes = document.createDocumentFragment();
+  for (let offset=0; offset<2; offset++) {
+    const day = new Date(today);
+    day.setDate(day.getDate()+offset);
     const next = new Date(day);
     next.setDate(day.getDate()+1);
-    const row = line(grid, day.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}));
-    const slots = bookings.filter(b => Date.parse(b.starts_at)<next && Date.parse(b.ends_at)>day && Date.parse(b.ends_at)>Date.now());
-    const group = document.createElement("div");
-    if (!slots.length) group.textContent = "—";
-    for (const b of slots) {
-      const cancel = b.user_name === currentUser ? button("Cancel", () =>
-        write(db.from("monet_bookings").delete().eq("id",b.id))) : null;
-      line(group, label(b.choice)+" · "+capitalize(b.user_name)+" · "+stamp(b.starts_at)+" → "+stamp(b.ends_at),cancel);
+    const steps = Math.ceil((next-day)/SLOT_MS);
+    const section = document.createElement("section");
+    section.className = "calendar-day";
+    const title = document.createElement("h3");
+    title.textContent = (offset ? "Tomorrow" : "Today") + " · " +
+      day.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"});
+    section.append(title);
+
+    const pane = document.createElement("div");
+    pane.className = "calendar-scroll";
+    const grid = document.createElement("div");
+    grid.className = "calendar-grid";
+    const header = document.createElement("div");
+    header.className = "calendar-head";
+    header.append(document.createElement("span"));
+    for (const resource of resources) {
+      const name = document.createElement("strong");
+      name.textContent = resource.monetLabel;
+      header.append(name);
     }
-    row.append(group);
-    day.setTime(next.getTime());
+    grid.append(header);
+
+    const times = document.createElement("div");
+    times.className = "calendar-times";
+    for (let i=0; i<steps; i++) {
+      const time = document.createElement("div");
+      if (i%2 === 0) time.textContent = timeLabel(+day+i*SLOT_MS);
+      times.append(time);
+    }
+    grid.append(times);
+
+    for (const resource of resources) {
+      const lane = document.createElement("div");
+      lane.className = "calendar-lane";
+      const resourceEvents = events.filter(event => event.row.choice === resource.key);
+      const occupied = resourceEvents.filter(event => event.end > +day && event.start < +next);
+      for (let i=0; i<steps; i++) {
+        const start = new Date(+day+i*SLOT_MS);
+        const time = timeLabel(start);
+        const slot = button("+", () => openReservation(resource,start,resourceEvents));
+        slot.className = "calendar-slot";
+        slot.dataset.slot = resource.key + "/" + +start;
+        slot.disabled = !ready || start <= now || !freeFor(resourceEvents,+start,1);
+        slot.setAttribute("aria-label", "Reserve " + resource.monetLabel + " · " + stamp(start));
+        slot.title = slot.disabled ? "" : time;
+        lane.append(slot);
+      }
+      for (const event of occupied) {
+        const block = button("", () => openEvent(event,resource));
+        const who = capitalize(event.row.user_name);
+        const range = timeLabel(event.start) + "–" + (Number.isFinite(event.end) ? timeLabel(event.end) : "…");
+        block.className = "calendar-event " + event.kind;
+        const overlap = occupied.some(other => other !== event && other.kind !== event.kind &&
+          other.start < event.end && other.end > event.start);
+        if (overlap) block.classList.add("overlap");
+        block.style.setProperty("--offset",String((Math.max(event.start,+day)-day)/SLOT_MS));
+        block.style.setProperty("--span",String((Math.min(event.end,+next)-Math.max(event.start,+day))/SLOT_MS));
+        const person = document.createElement("strong");
+        person.textContent = who;
+        const span = document.createElement("span");
+        span.textContent = range;
+        block.append(person,span);
+        block.title = (event.kind === "booked" ? "Reserved" : "In use") + " · " + who + " · " + range;
+        block.setAttribute("aria-label", resource.monetLabel + " · " + block.title);
+        lane.append(block);
+      }
+      grid.append(lane);
+    }
+    pane.append(grid);
+    section.append(pane);
+    panes.append(section);
   }
+  calendar.replaceChildren(panes);
+  calendar.querySelectorAll(".calendar-scroll").forEach((pane,index) => {
+    const initialRow = index ? 16 : Math.max(0, Math.floor((now-today)/SLOT_MS)-2);
+    pane.scrollTop = scroll[index] ?? initialRow * pane.querySelector(".calendar-slot").offsetHeight;
+  });
+  if (focusKey) calendar.querySelector('[data-slot="'+focusKey+'"]')?.focus({preventScroll:true});
 }
+
+function reservationError(error) {
+  if (error?.message?.includes("slot_taken")) return "This slot was just taken or overlaps another booking.";
+  if (error?.message?.includes("future_only")) return "Choose a start time in the future.";
+  return "Could not save the reservation. Please retry.";
+}
+
+$("#close-reservation").onclick = () => { if (!savingReservation) reservation.close(); };
+reservation.addEventListener("cancel", event => { if (savingReservation) event.preventDefault(); });
+book.addEventListener("input", updateReservation);
+book.onsubmit = async event => {
+  event.preventDefault();
+  if (savingReservation || !updateReservation() || reserve.disabled) return;
+  const user = book.elements.member.value;
+  savingReservation = true;
+  reserve.disabled = true;
+  reservationStatus.textContent = "Reserving…";
+  try {
+    const {error,data} = await db.from("monet_bookings").insert({
+      user_name:user,choice:book.elements.choice.value,starts_at:bookingStart().toISOString(),
+      hours:Number(book.elements.hours.value)
+    }).select("id");
+    await loadEntries();
+    if (error || !data?.length) {
+      reservationStatus.textContent = reservationError(error);
+      return;
+    }
+    if (user !== currentUser) selectMember(user);
+    reservation.close();
+    showToast("Reservation saved.");
+  } finally {
+    savingReservation = false;
+    reserve.disabled = false;
+  }
+};
+cancelReservation.onclick = async () => {
+  if (savingReservation || !selectedBooking || selectedBooking.user_name !== currentUser) return;
+  savingReservation = true;
+  cancelReservation.disabled = true;
+  try {
+    if (await write(db.from("monet_bookings").delete().eq("id",selectedBooking.id))) {
+      reservation.close();
+      showToast("Reservation cancelled.");
+    } else reservationStatus.textContent = "Could not cancel this reservation.";
+  } finally {
+    savingReservation = false;
+    cancelReservation.disabled = false;
+  }
+};
 
 const notified = new Set();
 const reminders = new Map();
@@ -172,23 +363,24 @@ function renderIdentity() {
     button.classList.toggle("selected",selected);
     button.setAttribute("aria-pressed",String(selected));
   });
-  book.querySelector("button").disabled = !currentUser;
+}
+
+function selectMember(user) {
+  if (pending.size) return showToast("Wait for the current save.");
+  currentUser = user;
+  localStorage.setItem("monet_current_user",currentUser);
+  notified.clear();
+  for (const reminder of reminders.values()) reminder.item.remove();
+  reminders.clear();
+  updateTitle();
+  renderIdentity();
+  refreshEverything();
+  updateSend();
+  trackPresence();
 }
 
 document.querySelectorAll(".user-btn").forEach(button => {
-  button.onclick = () => {
-    if (pending.size) return showToast("Wait for the current save.");
-    currentUser = button.dataset.user;
-    localStorage.setItem("monet_current_user",currentUser);
-    notified.clear();
-    for (const reminder of reminders.values()) reminder.item.remove();
-    reminders.clear();
-    updateTitle();
-    renderIdentity();
-    refreshEverything();
-    updateSend();
-    trackPresence();
-  };
+  button.onclick = () => selectMember(button.dataset.user);
 });
 
 renderIdentity();
