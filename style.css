@@ -410,12 +410,10 @@ main {
   background: white;
   box-shadow: var(--shadow);
 }
-.panel h2, #login h1 { font-size: 1.12rem; margin: 0 0 10px; }
+.panel h2 { font-size: 1.12rem; margin: 0 0 10px; }
 .panel p, #presence { color: #575d79; font-size: .9rem; line-height: 1.5; }
-#login { max-width: 390px; margin: 10vh auto; }
-#login label { margin: 18px 0; }
 .panel label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; min-width: 0; }
-.panel input, .panel select, .panel button, #logout {
+.panel input, .panel select, .panel button {
   min-width: 0;
   font: inherit;
   border-radius: 8px;
@@ -424,10 +422,10 @@ main {
   border: 1px solid #cccdd9;
   background: white;
 }
-.panel button, #logout { font-size: .88rem; cursor:pointer; }
-.panel button:hover, #logout:hover { background: #eef4fa; }
+.panel button { font-size: .88rem; cursor:pointer; }
+.panel button:hover:hover { background: #eef4fa; }
 .panel button:disabled { opacity: .5; cursor: default; }
-#book button, #login button { background: var(--navy); color: white; padding-inline: 20px; }
+#book button { background: var(--navy); color: white; padding-inline: 20px; }
 #book, .week, .record { display:flex; align-items:center; flex-wrap:wrap; gap: 10px; }
 #book { align-items:end; }
 #book label { flex:auto; }

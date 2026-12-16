@@ -16,14 +16,15 @@ const DEFAULT_HOURS = 6;
 // ---- Supabase client ------------------------------------------------------
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { storageKey: "monet-team-session" }
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
 });
 
 // ---- State ----------------------------------------------------------------
 
 let entries = [];          // all rows from monet_entries
 let lastUsed = {};         // monet_key -> { user_name, comment, updated_at }
-let currentUser = null;
+const savedUser = localStorage.getItem("monet_current_user");
+let currentUser = USERS.includes(savedUser) ? savedUser : null;
 let ready = false;
 const pending = new Map();
 const drafts = {};         // choiceKey -> { comment, hours } local draft before checking

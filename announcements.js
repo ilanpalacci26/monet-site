@@ -47,32 +47,29 @@ function popup(title, text, action) {
 }
 
 let announcements;
+function renderPresence() {
+  const profiles = Object.values(announcements.presenceState()).flat();
+  const online = USERS.filter(user => profiles.some(profile => profile.user === user));
+  document.querySelector("#presence").textContent = "Online · " +
+    (online.map(capitalize).join(", ") || "—");
+}
+
+function trackPresence() {
+  if (connected && currentUser) announcements.track({user:currentUser});
+}
+
 function startChannels() {
-  const online = new Set();
-  function refreshPresence(user, present) {
-    if (present) online.add(user);
-    else online.delete(user);
-    document.querySelector("#presence").textContent =
-      "Online · " + (Array.from(online).sort().map(capitalize).join(", ") || "—");
-  }
-  for (const user of USERS) {
-    const own = user === currentUser;
-    const channel = db.channel("monet:" + user, {
-      config: { private: true, broadcast: { ack: true, self: false } }
-    });
-    if (own) announcements = channel;
-    channel.on("broadcast", {event:"notice"}, ({payload}) =>
-      receive({payload:{user, text:payload?.text}}))
-      .on("presence", {event:"sync"}, () =>
-        refreshPresence(user, Object.keys(channel.presenceState()).length > 0))
-      .subscribe(async status => {
-        if (status !== "SUBSCRIBED") refreshPresence(user, false);
-        if (!own) return;
-        connected = status === "SUBSCRIBED";
-        updateSend();
-        if (connected) await channel.track({online:true});
-      });
-  }
+  announcements = db.channel("monet-board-v2", {
+    config: { broadcast: { ack: true, self: false }, presence: { enabled: true } }
+  })
+    .on("broadcast", {event:"notice"}, receive)
+    .on("presence", {event:"sync"}, renderPresence);
+  announcements.subscribe(status => {
+    connected = status === "SUBSCRIBED";
+    updateSend();
+    if (connected) trackPresence();
+    else document.querySelector("#presence").textContent = "Presence unavailable";
+  });
 }
 
 message.addEventListener("input", updateSend);

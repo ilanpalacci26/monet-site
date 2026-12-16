@@ -1,8 +1,8 @@
 # Monet Status Board
 
-Private team board for Ilanh, Ilanp and Moshe. Sign in with a provisioned
-Supabase email/password account. The server assigns the name. Only a member
-can read team data or update their own entries, bookings and waiting list.
+Shared board for Ilanh, Ilanp and Moshe. Select your name in the browser.
+Anyone with access to the link can see board data and select a name. Avoid
+including sensitive information in comments or announcements.
 
 ## Using the board
 
@@ -21,46 +21,28 @@ can read team data or update their own entries, bookings and waiting list.
   rows still present at migration and sessions recorded since. Older deleted
   sessions cannot be reconstructed. The end is release time or timer expiry.
 - Presence deduplicates connected tabs by member. Popups go to other connected
-  tabs on private per-sender channels. No chat history or delivery guarantee.
+  tabs using Supabase Realtime. No chat history or delivery guarantee.
   Suspended tabs can miss notices. Timers refresh on return.
 
 ## Local tests
 
 Use Node 24 with Microsoft Edge installed. Tests run in isolated PGlite
-databases and a two-tab browser with simulated Auth and Realtime.
+databases and a two-tab browser with simulated Supabase Realtime.
 
     npm install --no-save --no-package-lock playwright@1.66.0 @electric-sql/pglite@0.6.3
     node tests/duration.cjs
     node tests/team.cjs
     node tests/board.cjs
 
-## Activation
+## Deployment
 
-This version requires both migrations and member provisioning. The second
-migration removes anonymous board access. Coordinate the cutover with the UI
-release. Do not run it alone on a live legacy board.
+Apply both migrations under supabase/migrations in timestamp order. They
+require the existing monet_entries, monet_last_used and
+trg_enforce_single_monet_holder, plus the supabase_realtime publication.
+Keep public channels enabled for the board's announcements and presence.
+The migrations apply server-side duration and reservation rules, retain
+legacy usage history and allow new records for the three current names.
 
-1. Use staging with the existing monet_entries, monet_last_used and
-   trg_enforce_single_monet_holder. Check that both tables are already in
-   supabase_realtime and that no other Realtime policy grants broad access
-   to the three monet: topics. Use the staging URL and public key in config.js.
-2. Verify the three account UUIDs in Supabase Auth with the account owners.
-   Never infer membership from display names. No self-registration is needed.
-3. Apply the two files under supabase/migrations in timestamp order.
-   As an administrator populate the following mapping with verified UUIDs.
-   Do not put credentials, real emails or account identifiers in the repository.
-
-    INSERT INTO public.monet_members(account,user_name) VALUES
-      ('<Ilanh UUID>', 'ilanh'),
-      ('<Ilanp UUID>', 'ilanp'),
-      ('<Moshe UUID>', 'moshe');
-
-4. Serve locally with npx http-server -p 8080. Test two independent signed-in
-   browsers, including concurrent claims, private presence, messages, and a
-   rejected cross-user update. Verify the anonymous API no longer reads data.
-5. Release the static HTML, CSS and JS together after database activation.
-   Existing tabs should reload. No service-role key belongs in the browser.
-
-The migrations are designed for the audited schema at master 9fca4ce.
-The old public board trusted a name in local storage, allowed anonymous
-changes to other people's rows, and did not record automatic expiries.
+The Netlify project publishes from the default branch. For local testing,
+serve the folder with npx http-server -p 8080. config.js targets the live
+Supabase project, so use a separate project for manual write tests.

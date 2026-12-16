@@ -14,10 +14,8 @@ const path = require('node:path');
         return route.fulfill({path: path.resolve('.' + (url.pathname === '/' ? '/index.html' : url.pathname))});
       }
       return route.fulfill({contentType:'application/javascript', body:`
-        const who = location.hash.slice(1);
+        const statusBus = new BroadcastChannel('monet_status');
         window.supabase = {createClient: () => ({
-          auth:{ getSession:async()=>({data:{session: who ? {user:{id:who}} : null}}),onAuthStateChange(){} },
-          rpc:async()=>({data:who}),realtime:{setAuth(){}},
           channel(name) {
             const bus = new BroadcastChannel(name);
             return {
@@ -26,8 +24,8 @@ const path = require('node:path');
                 else bus.onmessage = e => fn(e.data);
                 return this;
               },
-              presenceState(){return {test:[]}},
-              track(){this.sync()},
+              presenceState(){return {test:this.profile ? [this.profile] : []}},
+              track(profile){this.profile = profile; this.sync();},
               subscribe(fn) { fn('SUBSCRIBED'); return this; },
               send(data) { bus.postMessage(data); return Promise.resolve('ok'); }
             };
@@ -44,7 +42,6 @@ const path = require('node:path');
                 if ('value' in this) {
                   const r = this.value;
                   if (r) {
-                    r.user_name = who;
                     r.updated_at = new Date().toISOString();
                     if (table === 'monet_entries') {
                       r.created_at ||= r.updated_at;
@@ -53,7 +50,7 @@ const path = require('node:path');
                     if (table === 'monet_bookings') r.ends_at = new Date(Date.parse(r.starts_at)+r.hours*3600000).toISOString();
                   }
                   localStorage[table] = JSON.stringify(this.value ? [this.value] : []);
-                  new BroadcastChannel('monet_status').postMessage({});
+                  statusBus.postMessage({});
                   return {data:[{id:1}]};
                 }
                 this.data = JSON.parse(localStorage[table] || '[]'); return this;
@@ -67,11 +64,16 @@ const path = require('node:path');
     await b.setViewportSize({width:375,height:760});
     for(const p of [a,b]) {
       p.setDefaultTimeout(4000);
-      await p.goto('https://board.test/#'+(p===a?'ilanp':'moshe'));
+      await p.goto('https://board.test/');
     }
-    await a.waitForSelector('#identity');
+    await a.waitForSelector('.monet-pill');
+    assert(await a.locator('#book button').isDisabled());
+    assert(await a.locator('main').isVisible());
+    await a.click('[data-user=ilanp]');
+    await b.click('[data-user=moshe]');
     assert.match(await a.textContent('#presence'),/Ilanp/);
-    assert.equal(await a.locator('.user-btn').count(),0);
+    assert.equal(await a.locator('.user-btn').count(),3);
+    assert.equal(await a.locator('[data-user=janos]').count(),0);
     assert.deepEqual(await a.locator('.hours-select').evaluateAll(ls=>ls.map(s=>s.value)),['6','6','6','6']);
     await a.locator('.hours-select').first().selectOption('3');
     await a.evaluate(()=>refreshEverything());
@@ -81,9 +83,10 @@ const path = require('node:path');
     const first = await row();
     assert.equal(Date.parse(first.expires_at)-Date.parse(first.created_at),10800000);
     await a.locator('textarea').first().fill('draft');
-    await a.waitForFunction(()=>JSON.parse(localStorage.monet_entries)[0].comment === 'draft');
+    await a.waitForFunction(()=>findEntry('ilanp','use_monet1')?.comment === 'draft' && pending.size===0);
     assert.equal((await row()).expires_at,first.expires_at);
     await a.locator('.hours-select').first().selectOption('6');
+    await a.waitForFunction(()=>findEntry('ilanp','use_monet1')?.hours===6 && pending.size===0);
     assert.equal(Date.parse((await row()).expires_at)-Date.parse(first.created_at),21600000);
     await a.fill('#message','<b>Monet 1?</b>');
     await a.click('#announce button');
@@ -102,7 +105,7 @@ const path = require('node:path');
       return loadEntries();
     });
     await a.click('#inbox button:text("Extend")');
-    await a.waitForFunction(()=>JSON.parse(localStorage.monet_entries)[0].hours===8);
+    await a.waitForFunction(()=>findEntry('ilanp','use_monet1')?.hours===8 && pending.size===0);
     await a.locator('.my-checkbox').first().click();
     await b.waitForSelector('.status-busy',{state:'detached'});
     await b.waitForSelector('#inbox p:text("is free")');
@@ -113,8 +116,10 @@ const path = require('node:path');
     await a.waitForSelector('#calendar button',{state:'detached'});
     const visitor = await ctx.newPage();
     await visitor.goto('https://board.test/');
-    assert(await visitor.locator('#login').isVisible());
-    assert(!await visitor.locator('main').isVisible());
+    await visitor.waitForSelector('#monet-status-bar .monet-pill');
+    assert.equal(await visitor.locator('#login').count(),0);
+    assert(await visitor.locator('main').isVisible());
+    assert.equal(await visitor.locator('[data-user=moshe]').getAttribute('aria-pressed'),'true');
     assert.deepEqual(errors,[]);
     console.log('Two tabs OK');
   } finally { await browser.close(); }

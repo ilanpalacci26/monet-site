@@ -19,18 +19,15 @@
   <div id="need-banner" class="need-banner hidden"></div>
 </div>
 
-<form id="login" class="panel" hidden>
-  <h1>Team sign in</h1>
-  <label>Email<input name="email" type="email" autocomplete="username" required></label>
-  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-  <button>Sign in</button>
-  <p role="status"></p>
-</form>
-<main hidden>
+<main>
   <section class="identity-bar">
-    <strong id="identity"></strong>
+    <span class="identity-label">Choose your name</span>
+    <div class="user-grid">
+      <button type="button" class="user-btn" data-user="ilanh" aria-pressed="false">Ilanh</button>
+      <button type="button" class="user-btn" data-user="ilanp" aria-pressed="false">Ilanp</button>
+      <button type="button" class="user-btn" data-user="moshe" aria-pressed="false">Moshe</button>
+    </div>
     <span id="presence" class="muted">Connecting…</span>
-    <button id="logout">Sign out</button>
   </section>
 
   <div id="monet-status-bar" class="monet-status-bar"></div>
@@ -39,7 +36,7 @@
     <label for="message">Team announcement <small id="connection">Connecting…</small></label>
     <input id="message" required maxlength="280" autocomplete="off" placeholder="Message all connected tabs" />
     <button disabled>Send</button>
-    <small>Team only · connected tabs · no message history.</small>
+    <small>Visible to anyone with the board open. Avoid sensitive information.</small>
   </form>
   <p class="intro muted">Choose a duration before checking a box. Default 6h. Times are local. Changing the duration keeps the original start time.</p>
 

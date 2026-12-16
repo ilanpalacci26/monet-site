@@ -1,25 +1,9 @@
--- Run with an administrator. Membership is provisioned separately by UUID.
+-- Keep the existing account-free board and limit new rows to the current team roster.
 begin;
-create table public.monet_members (
-  account uuid primary key references auth.users(id) on delete cascade,
-  user_name text unique not null check(user_name in ('ilanp','ilanh','moshe'))
-);
-alter table public.monet_members enable row level security;
-revoke all on public.monet_members from public, anon, authenticated;
-grant select on public.monet_members to authenticated;
-create policy own_membership on public.monet_members for select to authenticated
-using (account = (select auth.uid()));
-
-create function public.monet_me() returns text language sql stable security invoker
-set search_path = '' as $$
-  select user_name from public.monet_members where account = (select auth.uid())
-$$;
-revoke execute on function public.monet_me() from public, anon;
-grant execute on function public.monet_me() to authenticated;
 
 create table public.monet_bookings (
   id bigint generated always as identity primary key,
-  user_name text not null default public.monet_me(),
+  user_name text not null,
   choice text not null check(choice in ('use_monet1','use_monet2')),
   starts_at timestamptz not null,
   hours integer not null default 6 check(hours in (1,2,3,4,6,8,12,24)),
@@ -29,7 +13,7 @@ create index monet_calendar on public.monet_bookings(choice,ends_at);
 
 create table public.monet_queue (
   id bigint generated always as identity primary key,
-  user_name text not null default public.monet_me(),
+  user_name text not null,
   choice text not null check(choice in ('use_monet1','use_monet2')),
   joined_at timestamptz not null default now(),
   unique(user_name,choice)
@@ -61,19 +45,19 @@ begin
   loop
     execute format('alter table public.%I enable row level security',t);
     execute format('revoke all on public.%I from public, anon, authenticated',t);
-    execute format('grant select on public.%I to authenticated',t);
-    execute format('create policy team_read on public.%I for select to authenticated using ((select public.monet_me()) is not null)',t);
+    execute format('grant select on public.%I to anon, authenticated',t);
+    execute format('create policy board_read on public.%I for select to anon, authenticated using (true)',t);
     if t in ('monet_entries','monet_bookings','monet_queue') then
-      execute format('create policy own_insert on public.%I for insert to authenticated with check(user_name=(select public.monet_me()))',t);
-      execute format('create policy own_delete on public.%I for delete to authenticated using(user_name=(select public.monet_me()))',t);
+      execute format('create policy roster_insert on public.%I for insert to anon, authenticated with check(user_name in (''ilanh'',''ilanp'',''moshe''))',t);
+      execute format('create policy roster_delete on public.%I for delete to anon, authenticated using(user_name in (''ilanh'',''ilanp'',''moshe''))',t);
     end if;
   end loop;
 end $$;
-grant insert(user_name,choice,hours,comment), update(hours,comment), delete on public.monet_entries to authenticated;
-grant insert(choice,starts_at,hours), delete on public.monet_bookings to authenticated;
-grant insert(choice), delete on public.monet_queue to authenticated;
-create policy own_update on public.monet_entries for update to authenticated
- using(user_name=(select public.monet_me())) with check(user_name=(select public.monet_me()));
+grant insert(user_name,choice,hours,comment), update(hours,comment), delete on public.monet_entries to anon, authenticated;
+grant insert(user_name,choice,starts_at,hours), delete on public.monet_bookings to anon, authenticated;
+grant insert(user_name,choice), delete on public.monet_queue to anon, authenticated;
+create policy roster_update on public.monet_entries for update to anon, authenticated
+ using(user_name in ('ilanh','ilanp','moshe')) with check(user_name in ('ilanh','ilanp','moshe'));
 
 create schema if not exists monet_internal;
 revoke all on schema monet_internal from public, anon, authenticated;
@@ -112,8 +96,6 @@ declare
 begin
   if tg_op='DELETE' then r := old; else r := new; end if;
   if r.choice not in ('use_monet1','use_monet2') then return null; end if;
-  if auth.uid() is null or not exists(select from public.monet_members
-       where account=auth.uid() and user_name=r.user_name) then raise exception 'not_member'; end if;
   started := coalesce(r.expires_at-r.hours*interval '1 hour',r.created_at);
   if tg_op='DELETE' then
     stopped := least(clock_timestamp(),r.expires_at);
@@ -139,11 +121,5 @@ revoke execute on all functions in schema monet_internal from public, anon, auth
 create trigger record_session after insert or update or delete on public.monet_entries
 for each row execute function monet_internal.record_session();
 
-create policy monet_listen on realtime.messages for select to authenticated
-using ((select public.monet_me()) is not null and (select realtime.topic()) in
- ('monet:ilanp','monet:ilanh','monet:moshe') and extension in ('presence','broadcast'));
-create policy monet_publish on realtime.messages for insert to authenticated
-with check ((select realtime.topic()) = 'monet:' || (select public.monet_me())
- and extension in ('presence','broadcast'));
 alter publication supabase_realtime add table public.monet_bookings,public.monet_queue,public.monet_history;
 commit;

@@ -1,7 +1,6 @@
 let bookings = [], waiting = [], historyRows = [];
 let historyOffset = 0;
 const $ = selector => document.querySelector(selector);
-const login = $("#login");
 const week = new Date();
 week.setHours(0,0,0,0);
 week.setDate(week.getDate() - (week.getDay() + 6) % 7);
@@ -53,19 +52,20 @@ const book = $("#book");
 for (const h of HOUR_OPTIONS) book.elements.hours.add(new Option(h + "h", h, false, h === DEFAULT_HOURS));
 book.onsubmit = async e => {
   e.preventDefault();
+  if (!currentUser || !ready) return;
   const date = new Date(book.elements.starts.value);
   if (!(date > new Date())) return showToast("Choose a future time.");
   book.querySelector("button").disabled = true;
   try {
     const ok = await write(db.from("monet_bookings").insert({
-      choice:book.elements.choice.value, starts_at:date.toISOString(), hours:Number(book.elements.hours.value)
+      user_name:currentUser, choice:book.elements.choice.value, starts_at:date.toISOString(), hours:Number(book.elements.hours.value)
     }));
     if (ok) {
       week.setTime(date.getTime());
       shiftWeek(-((date.getDay()+6)%7));
       showToast("Reservation saved.");
     }
-  } finally { book.querySelector("button").disabled = false; }
+  } finally { book.querySelector("button").disabled = !currentUser || !ready; }
 };
 
 function shiftWeek(days) {
@@ -111,8 +111,8 @@ function renderQueue() {
     const names = rows.map((r,i) => (i+1)+". "+capitalize(r.user_name)).join(" · ");
     const toggle = button(mine ? "Leave" : "Join", () => write(mine ?
       db.from("monet_queue").delete().eq("id",mine.id) :
-      db.from("monet_queue").insert({choice:key})));
-    toggle.disabled = !mine && (!holder || holder.user_name === currentUser);
+      db.from("monet_queue").insert({choice:key,user_name:currentUser})));
+    toggle.disabled = !currentUser || (!mine && (!holder || holder.user_name === currentUser));
     line(grid,resource.monetLabel+" · "+(names || "Nobody waiting"),toggle);
     if (holder || !mine) notified.delete(key);
     else if (!notified.has(key)) {
@@ -166,38 +166,31 @@ function renderTeam() {
   renderHistory();
 }
 
-function showLogin(text) {
-  login.hidden = false;
-  login.querySelector("p").textContent = text;
-}
-async function boot() {
-  const {data:{session}} = await db.auth.getSession();
-  if (!session) return showLogin("Use your Monet team account.");
-  const {data:user,error} = await db.rpc("monet_me");
-  if (error || !USERS.includes(user)) {
-    return showLogin(error ? "Team access unavailable. Check the database setup." : "No Monet access for this account.");
-  }
-  currentUser = user;
-  db.auth.onAuthStateChange((event,next) => {
-    if (event === "SIGNED_OUT" || next?.user.id !== session.user.id) location.reload();
+function renderIdentity() {
+  document.querySelectorAll(".user-btn").forEach(button => {
+    const selected = button.dataset.user === currentUser;
+    button.classList.toggle("selected",selected);
+    button.setAttribute("aria-pressed",String(selected));
   });
-  await db.realtime.setAuth();
-  $("#identity").textContent = capitalize(user);
-  $("main").hidden = false;
-  startBoard();
-  startChannels();
+  book.querySelector("button").disabled = !currentUser;
 }
-login.onsubmit = async event => {
-  event.preventDefault();
-  const {error} = await db.auth.signInWithPassword({
-    email:login.elements.email.value.trim(), password:login.elements.password.value
-  });
-  login.elements.password.value = "";
-  if (error) return showLogin("Sign-in failed. Check your email and password.");
-  location.reload();
-};
-$("#logout").onclick = async () => {
-  await db.auth.signOut({scope:"local"});
-  location.reload();
-};
-boot().catch(() => showLogin("Connection failed. Please retry."));
+
+document.querySelectorAll(".user-btn").forEach(button => {
+  button.onclick = () => {
+    if (pending.size) return showToast("Wait for the current save.");
+    currentUser = button.dataset.user;
+    localStorage.setItem("monet_current_user",currentUser);
+    notified.clear();
+    for (const reminder of reminders.values()) reminder.item.remove();
+    reminders.clear();
+    updateTitle();
+    renderIdentity();
+    refreshEverything();
+    updateSend();
+    trackPresence();
+  };
+});
+
+renderIdentity();
+startBoard();
+startChannels();
