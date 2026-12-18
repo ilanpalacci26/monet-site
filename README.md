@@ -1,8 +1,7 @@
 # Monet Status Board
 
-Shared board for Ilanh, Ilanp and Moshe. Select your name in the browser.
-Anyone with access to the link can see board data and select a name. Avoid
-including sensitive information in comments or announcements.
+Private board for Ilanh, Ilanp and Moshe. Sign in with a Supabase team account.
+The database maps each approved account to its board name.
 
 ## Using the board
 
@@ -39,9 +38,9 @@ databases and a two-tab browser with simulated Supabase Realtime.
 Apply the migrations under supabase/migrations in timestamp order. They
 require the existing monet_entries, monet_last_used and
 trg_enforce_single_monet_holder, plus the supabase_realtime publication.
-Keep public channels enabled for the board's announcements and presence.
-The migrations apply server-side duration and reservation rules, retain
-legacy usage history and allow new records for the three current names.
+Map each verified Auth account to its board name in public.monet_members.
+The board refreshes data while signed in and uses a private Realtime channel
+for presence. The migrations retain the existing bookings and usage history.
 
 The Netlify project publishes from the default branch. For local testing,
 serve the folder with npx http-server -p 8080. config.js targets the live
