@@ -23,18 +23,14 @@
   <div id="need-banner" class="need-banner hidden"></div>
 </div>
 
-<form id="login" class="panel">
-  <h2>Monet team sign-in</h2>
-  <label>Email <input type="email" name="email" autocomplete="username" required></label>
-  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-  <button type="submit">Sign in</button>
-  <p id="login-status" role="status"></p>
-</form>
-
-<main id="board" hidden>
+<main>
   <section class="identity-bar">
-    <span id="member-name" class="identity-label"></span>
-    <button id="sign-out" type="button">Sign out</button>
+    <span class="identity-label">Choose your name</span>
+    <div class="user-grid">
+      <button type="button" class="user-btn" data-user="ilanh" aria-pressed="false">Ilanh</button>
+      <button type="button" class="user-btn" data-user="ilanp" aria-pressed="false">Ilanp</button>
+      <button type="button" class="user-btn" data-user="moshe" aria-pressed="false">Moshe</button>
+    </div>
     <span id="presence" class="muted">Connecting…</span>
   </section>
 
@@ -44,7 +40,7 @@
     <label for="message">Team announcement <small id="connection"></small></label>
     <input id="message" required maxlength="280" autocomplete="off" placeholder="Message for the top of the board" />
     <button disabled>Publish</button>
-    <small>The latest message is visible to the Monet team.</small>
+    <small>The latest message is visible to everyone who opens the board.</small>
     <p id="delivery-status" role="status"></p>
   </form>
   <p class="intro muted">Choose a duration before checking a box. Default 6h. Times are local. Changing the duration keeps the original start time.</p>
@@ -93,8 +89,8 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=5"></script>
-<script src="announcements.js?v=5"></script>
-<script src="team.js?v=5"></script>
+<script src="app.js?v=4"></script>
+<script src="announcements.js?v=4"></script>
+<script src="team.js?v=4"></script>
 </body>
 </html>

@@ -15,17 +15,8 @@ const path = require('node:path');
       }
       return route.fulfill({contentType:'application/javascript', body:`
         const statusBus = new BroadcastChannel('monet_status');
-        const setIntervalOriginal = window.setInterval;
-        window.setInterval = (fn, delay) => setIntervalOriginal(fn, Math.min(delay, 150));
         window.supabase = {createClient: () => ({
-          auth: {
-            getUser: async () => ({data:{user:sessionStorage.member ? {id:sessionStorage.member} : null}}),
-            signInWithPassword: async ({email}) => { sessionStorage.member = email.split('@')[0]; return {}; },
-            signOut: async () => { delete sessionStorage.member; return {}; }
-          },
-          rpc: async () => ({data:sessionStorage.member}),
-          channel(name, options) {
-            if (options?.config?.private !== true) throw new Error('Expected private realtime presence');
+          channel(name) {
             const bus = new BroadcastChannel(name);
             return {
               on(type, filter, fn) {
@@ -83,16 +74,16 @@ const path = require('node:path');
       p.setDefaultTimeout(4000);
       await p.goto('https://board.test/');
     }
-    assert(await a.locator('#login').isVisible());
-    assert(await a.locator('#board').isHidden());
-    for (const [page, member] of [[a, 'ilanp'], [b, 'moshe']]) {
-      await page.fill('#login [name=email]', member + '@example.test');
-      await page.fill('#login [name=password]', 'test-only-password');
-      await page.click('#login button');
-      await page.waitForSelector('.monet-pill');
-    }
-    assert.match(await a.textContent('#presence'), /Ilanp/);
-    assert.equal(await a.locator('.user-btn').count(), 0);
+    await a.waitForSelector('.monet-pill');
+    await a.locator('.calendar-day').nth(1).locator('.calendar-slot:enabled').first().click();
+    assert(await a.locator('#book button').isDisabled());
+    await a.keyboard.press('Escape');
+    assert(await a.locator('main').isVisible());
+    await a.click('[data-user=ilanp]');
+    await b.click('[data-user=moshe]');
+    assert.match(await a.textContent('#presence'),/Ilanp/);
+    assert.equal(await a.locator('.user-btn').count(),3);
+    assert.equal(await a.locator('[data-user=janos]').count(),0);
     assert.deepEqual(await a.locator('.hours-select').evaluateAll(ls=>ls.map(s=>s.value)),['6','6','6','6']);
     await a.locator('.hours-select').first().selectOption('3');
     await a.evaluate(()=>refreshEverything());
@@ -143,13 +134,12 @@ const path = require('node:path');
     await booking.waitFor({state:'detached'});
     const visitor = await ctx.newPage();
     await visitor.goto('https://board.test/');
-    assert(await visitor.locator('#login').isVisible());
-    await visitor.fill('#login [name=email]', 'outsider@example.test');
-    await visitor.fill('#login [name=password]', 'test-only-password');
-    await visitor.click('#login button');
-    await visitor.waitForFunction(() => document.querySelector('#login-status').textContent.includes('no Monet access'));
-    assert(await visitor.locator('#board').isHidden());
-    assert(await visitor.locator('#announcement-banner').isHidden());
+    await visitor.waitForSelector('#monet-status-bar .monet-pill');
+    assert.equal(await visitor.locator('#login').count(),0);
+    assert(await visitor.locator('main').isVisible());
+    assert.equal(await visitor.locator('[data-user=moshe]').getAttribute('aria-pressed'),'true');
+    await visitor.waitForSelector('#announcement-banner');
+    assert.equal(await visitor.textContent('#announcement-text'),'<b>Monet 1?</b>');
     assert.deepEqual(errors,[]);
     console.log('Two tabs OK');
   } finally { await browser.close(); }

@@ -16,14 +16,15 @@ const DEFAULT_HOURS = 6;
 // ---- Supabase client ------------------------------------------------------
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
 });
 
 // ---- State ----------------------------------------------------------------
 
 let entries = [];          // all rows from monet_entries
 let lastUsed = {};         // monet_key -> { user_name, comment, updated_at }
-let currentUser = null;
+const savedUser = localStorage.getItem("monet_current_user");
+let currentUser = USERS.includes(savedUser) ? savedUser : null;
 let ready = false;
 const pending = new Map();
 const drafts = {};         // choiceKey -> { comment, hours } local draft before checking
@@ -439,9 +440,20 @@ function latestUse(choice) {
 function startBoard() {
   renderBoard();
   loadEntries();
+  const channel = db.channel("monet_status");
+  for (const table of ["monet_entries","monet_last_used","monet_bookings","monet_queue","monet_history"]) {
+    channel.on("postgres_changes", { event: "*", schema: "public", table }, loadEntries);
+  }
+  channel.on("postgres_changes", { event: "*", schema: "public", table: "monet_announcement" }, loadAnnouncement);
+  channel.subscribe(status => {
+    if (status === "SUBSCRIBED") {
+      loadEntries();
+      loadAnnouncement();
+    }
+  });
   window.addEventListener("online", loadEntries);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) loadEntries(); });
-  setInterval(loadEntries, 10000);
+  setInterval(loadEntries, 60000);
   setInterval(refreshEverything, 5000);
 }
 

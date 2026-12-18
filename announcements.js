@@ -12,7 +12,7 @@ let latestPublishedAt = "";
 
 function updateSend() {
   send.disabled = sending || !currentUser || !message.value.trim();
-  connection.textContent = currentUser ? "Publishing as " + capitalize(currentUser) : "Sign in to publish";
+  connection.textContent = currentUser ? "Publishing as " + capitalize(currentUser) : "Choose your name to publish";
 }
 
 function updateTitle() {
@@ -70,8 +70,8 @@ function trackPresence() {
 }
 
 function startChannels() {
-  announcements = db.channel("monet-private-board", {
-    config: { private: true, presence: { enabled: true } }
+  announcements = db.channel("monet-board-v2", {
+    config: { presence: { enabled: true } }
   })
     .on("presence", {event:"sync"}, renderPresence);
   loadAnnouncement();

@@ -252,7 +252,7 @@ book.addEventListener("input", updateReservation);
 book.onsubmit = async event => {
   event.preventDefault();
   if (savingReservation || !updateReservation() || reserve.disabled) return;
-  const user = currentUser;
+  const user = book.elements.member.value;
   savingReservation = true;
   reserve.disabled = true;
   reservationStatus.textContent = "Reserving…";
@@ -266,6 +266,7 @@ book.onsubmit = async event => {
       reservationStatus.textContent = reservationError(error);
       return;
     }
+    if (user !== currentUser) selectMember(user);
     reservation.close();
     showToast("Reservation saved.");
   } finally {
@@ -356,50 +357,32 @@ function renderTeam() {
   renderHistory();
 }
 
-const login = $("#login");
-
-async function enterBoard() {
-  const { data: account } = await db.auth.getUser();
-  if (!account.user) return false;
-
-  const { data: member, error } = await db.rpc("monet_me");
-  if (error || !USERS.includes(member)) {
-    await db.auth.signOut();
-    return false;
-  }
-
-  currentUser = member;
-  book.elements.member.replaceChildren(new Option(capitalize(member), member));
-  $("#member-name").textContent = capitalize(member);
-  login.hidden = true;
-  $("#board").hidden = false;
-  startBoard();
-  startChannels();
-  return true;
+function renderIdentity() {
+  document.querySelectorAll(".user-btn").forEach(button => {
+    const selected = button.dataset.user === currentUser;
+    button.classList.toggle("selected",selected);
+    button.setAttribute("aria-pressed",String(selected));
+  });
 }
 
-login.onsubmit = async event => {
-  event.preventDefault();
-  const status = $("#login-status");
-  const submit = login.querySelector("button");
-  submit.disabled = true;
-  try {
-    status.textContent = "Signing in…";
-    const { error } = await db.auth.signInWithPassword({
-      email: login.elements.email.value.trim(), password: login.elements.password.value
-    });
-    login.elements.password.value = "";
-    if (error || !await enterBoard()) status.textContent = "Sign-in failed or this account has no Monet access.";
-  } catch {
-    status.textContent = "Could not connect. Please try again.";
-  } finally {
-    submit.disabled = false;
-  }
-};
+function selectMember(user) {
+  if (pending.size) return showToast("Wait for the current save.");
+  currentUser = user;
+  localStorage.setItem("monet_current_user",currentUser);
+  notified.clear();
+  for (const reminder of reminders.values()) reminder.item.remove();
+  reminders.clear();
+  updateTitle();
+  renderIdentity();
+  refreshEverything();
+  updateSend();
+  trackPresence();
+}
 
-$("#sign-out").onclick = async () => {
-  await db.auth.signOut();
-  location.reload();
-};
+document.querySelectorAll(".user-btn").forEach(button => {
+  button.onclick = () => selectMember(button.dataset.user);
+});
 
-enterBoard().catch(() => { $("#login-status").textContent = "Could not connect. Please sign in."; });
+renderIdentity();
+startBoard();
+startChannels();

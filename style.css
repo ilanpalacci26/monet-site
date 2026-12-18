@@ -567,20 +567,3 @@ main {
   #calendar { grid-template-columns: 1fr; }
   .calendar-scroll { max-height: 310px; }
 }
-
-#login {
-  max-width: 26rem;
-  margin: 1.5rem auto;
-}
-
-#login label {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0.75rem 0;
-}
-
-#login input {
-  min-width: 0;
-  padding: 0.6rem;
-  font: inherit;
-}
