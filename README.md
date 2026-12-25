@@ -1,4 +1,4 @@
-# Monet Status Board
+# Planning équipe
 
 Shared board for Ilanh, Ilanp and Moshe. Select your name in the browser.
 Anyone with access to the link can see board data and select a name. Avoid
