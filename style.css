@@ -455,8 +455,6 @@ main {
 @media(max-width:540px) {
   .panel { padding:16px; }
 }
-.monet-pill.status-reserved .dot { background: var(--orange); }
-.status-reserved .monet-pill-title::after { content: " — Reserved"; color: #98500f; }
 
 #announcement-banner {
   max-width: 900px;
@@ -550,8 +548,8 @@ main {
 }
 .panel .calendar-event.active { background: #ffecd9; color: #773415; border-inline-start-color: #ae5729; }
 .panel .calendar-event:hover, .panel .calendar-event:focus-visible { box-shadow: inset 0 0 0 1px currentColor; }
-.calendar-event.booked.overlap { right: 50%; }
-.calendar-event.active.overlap { left: 50%; }
+.calendar-event.booking.overlap { right: 50%; }
+.calendar-event:not(.booking).overlap { left: 50%; }
 .calendar-event strong, .calendar-event span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-event span { margin-top: 1px; font-size: .72rem; }
 

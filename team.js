@@ -26,12 +26,27 @@ function line(parent, text, action) {
   return row;
 }
 
+function currentBooking(key) {
+  const now = Date.now();
+  return bookings.find(booking => booking.choice === key &&
+    Date.parse(booking.starts_at) <= now && Date.parse(booking.ends_at) > now);
+}
+
 function occupant(key) {
-  const row = activeEntriesFor(key)[0];
-  if (row) return row;
-  const slot = bookings.find(b => b.choice === key && Date.parse(b.starts_at) <= Date.now()
-    && Date.parse(b.ends_at) > Date.now());
-  return slot && {...slot,expires_at:slot.ends_at};
+  const booking = currentBooking(key);
+  return activeEntriesFor(key)[0] || (booking && {...booking,expires_at:booking.ends_at});
+}
+
+async function releaseBooking(booking) {
+  if (pending.has(booking.choice)) return false;
+  pending.set(booking.choice,"release");
+  refreshAllCards();
+  try {
+    return await write(db.from("monet_bookings").delete().eq("id",booking.id));
+  } finally {
+    pending.delete(booking.choice);
+    refreshEverything();
+  }
 }
 
 async function write(request) {
@@ -75,7 +90,10 @@ function dateInTwoDays(date = new Date()) {
 
 function calendarEvents() {
   return [
-    ...bookings.map(row => ({row,kind:"booked",start:Date.parse(row.starts_at),end:Date.parse(row.ends_at)})),
+    ...bookings.filter(row => Date.parse(row.ends_at) > Date.now()).map(row => ({
+      row, booking:true, kind:Date.parse(row.starts_at) <= Date.now() ? "active" : "booked",
+      start:Date.parse(row.starts_at), end:Date.parse(row.ends_at)
+    })),
     ...entries.filter(row => row.choice.startsWith("use_") && isActive(row)).map(row => ({
       row,kind:"active",start:row.expires_at && row.hours
         ? Date.parse(row.expires_at)-row.hours*HOUR_MS : Date.parse(row.created_at),
@@ -130,15 +148,16 @@ function timeLabel(milliseconds) {
 }
 
 function openEvent(event, resource) {
-  selectedBooking = event.kind === "booked" ? event.row : null;
+  selectedBooking = event.booking ? event.row : null;
   $("#reservation-title").textContent = resource.monetLabel + " · " +
-    (selectedBooking ? "Reserved" : "In use");
+    (event.kind === "booked" ? "Reserved" : "In use");
   $("#reservation-summary").textContent = capitalize(event.row.user_name) + " · " +
     stamp(event.start) + " → " + (Number.isFinite(event.end) ? stamp(event.end) : "End unknown");
   reservationStatus.textContent = "";
   book.hidden = true;
   $("#reservation-details").hidden = false;
   cancelReservation.hidden = !selectedBooking || selectedBooking.user_name !== currentUser;
+  cancelReservation.textContent = event.kind === "booked" ? "Cancel reservation" : "End use";
   reservation.showModal();
 }
 
@@ -212,7 +231,8 @@ function renderCalendar() {
         const who = capitalize(event.row.user_name);
         const range = timeLabel(event.start) + "–" + (Number.isFinite(event.end) ? timeLabel(event.end) : "…");
         block.className = "calendar-event " + event.kind;
-        const overlap = occupied.some(other => other !== event && other.kind !== event.kind &&
+        if (event.booking) block.classList.add("booking");
+        const overlap = occupied.some(other => other !== event && Boolean(other.booking) !== Boolean(event.booking) &&
           other.start < event.end && other.end > event.start);
         if (overlap) block.classList.add("overlap");
         block.style.setProperty("--offset",String((Math.max(event.start,+day)-day)/SLOT_MS));
@@ -279,9 +299,10 @@ cancelReservation.onclick = async () => {
   savingReservation = true;
   cancelReservation.disabled = true;
   try {
-    if (await write(db.from("monet_bookings").delete().eq("id",selectedBooking.id))) {
+    const active = Date.parse(selectedBooking.starts_at) <= Date.now();
+    if (await releaseBooking(selectedBooking)) {
       reservation.close();
-      showToast("Reservation cancelled.");
+      showToast(active ? "Use ended." : "Reservation cancelled.");
     } else reservationStatus.textContent = "Could not cancel this reservation.";
   } finally {
     savingReservation = false;
@@ -310,8 +331,10 @@ function renderQueue() {
       notified.add(key);
       popup("Waiting list",resource.monetLabel+" is free. Your position is "+(rows.indexOf(mine)+1)+".");
     }
-    const entry = findEntry(currentUser,key);
-    const end = Date.parse(entry?.expires_at);
+    const manual = findEntry(currentUser,key);
+    const booking = currentBooking(key);
+    const entry = isActive(manual) ? manual : null;
+    const end = Date.parse(entry?.expires_at || (booking?.user_name === currentUser ? booking.ends_at : null));
     const old = reminders.get(key);
     if (old && (old.end !== end || end <= Date.now())) {
       old.item.remove();
@@ -319,14 +342,14 @@ function renderQueue() {
       updateTitle();
     }
     if (end > Date.now() && end-Date.now() <= 900000 && !reminders.has(key)) {
-      const longer = HOUR_OPTIONS.find(h => h > entry.hours);
+      const longer = entry && HOUR_OPTIONS.find(h => h > entry.hours);
       const extend = longer && button("Extend to "+longer+"h total",() => {
         const live = findEntry(currentUser,key);
         if (!isActive(live) || Date.parse(live.expires_at)!==end) return;
         save(resource,"resize",longer,live.comment || "");
       });
-      const item = popup(resource.monetLabel,"Your session ends at "+stamp(end)+
-        (longer ? "." : ". Maximum duration reached."),extend);
+      const item = popup(resource.monetLabel,(entry ? "Your session ends at " : "Your reservation ends at ") + stamp(end)+
+        (entry && !longer ? ". Maximum duration reached." : "."),extend);
       reminders.set(key,{end,item});
     }
   }
@@ -338,12 +361,17 @@ function renderHistory() {
   const panel = $("#history");
   panel.replaceChildren();
   for (const r of historyRows.slice(0,20)) {
+    const now = Date.now();
+    const start = Date.parse(r.started_at);
     const end = Date.parse(r.released_at || r.planned_end);
-    const active = end > Date.now();
-    const mins = Math.floor((Math.min(Date.now(),end)-Date.parse(r.started_at))/60000);
-    const status = active ? "In use" : r.released_at && end < Date.parse(r.planned_end) ? "Released" : "Expired";
-    const row = line(panel,label(r.choice)+" · "+capitalize(r.user_name)+" · "+stamp(r.started_at)+" → "+
-      (active ? "now" : stamp(end))+" · "+Math.floor(mins/60)+"h "+mins%60+"m · "+status);
+    const upcoming = start > now;
+    const mins = Math.max(0,Math.floor((Math.min(now,end)-start)/60000));
+    const booked = r.source === "booking";
+    const status = upcoming ? "Reserved" : end > now ? "In use" :
+      r.released_at ? "Released" : "Completed";
+    const duration = upcoming ? "" : " · "+Math.floor(mins/60)+"h "+mins%60+"m";
+    const row = line(panel,label(r.choice)+" · "+capitalize(r.user_name)+" · "+stamp(start)+" → "+
+      stamp(end)+duration+" · "+status+(booked && !upcoming ? " (reservation)" : ""));
     row.title = "Planned end: "+stamp(r.planned_end);
   }
   if (!historyRows.length) panel.textContent = "No sessions yet.";

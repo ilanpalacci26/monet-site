@@ -90,7 +90,13 @@ const path = require('node:path');
                   this.data = [{id:1}];
                   return this;
                 }
-                this.data = JSON.parse(localStorage[table] || '[]'); return this;
+                this.data = JSON.parse(localStorage[table] || '[]');
+                if (table === 'monet_usage_history') {
+                  this.data = JSON.parse(localStorage.monet_bookings || '[]').map(row=>({
+                    ...row,started_at:row.starts_at,planned_end:row.ends_at,source:'booking'
+                  }));
+                }
+                return this;
               }
             };
           }
@@ -165,9 +171,20 @@ const path = require('node:path');
     await a.click('#book button');
     const booking = a.locator('#calendar .calendar-event.booked');
     await booking.waitFor({state:'attached'});
-    await booking.click();
-    await a.click('#cancel-reservation');
-    await booking.waitFor({state:'detached'});
+    assert.match(await a.textContent('#history'),/Reserved/);
+    await a.evaluate(()=>{
+      const row = JSON.parse(localStorage.monet_bookings)[0];
+      row.starts_at = new Date(Date.now()-60000).toISOString();
+      row.ends_at = new Date(Date.now()+21540000).toISOString();
+      localStorage.monet_bookings = JSON.stringify([row]);
+      return loadEntries();
+    });
+    await a.waitForSelector('#monet-status-bar .status-busy');
+    assert.match(await a.textContent('#history'),/In use \(reservation\)/);
+    const inUse = a.locator('.my-checkbox').first();
+    assert(await inUse.isChecked());
+    await inUse.click();
+    await a.waitForSelector('#monet-status-bar .status-busy',{state:'detached'});
     const visitor = await ctx.newPage();
     await visitor.goto('https://board.test/');
     await visitor.waitForSelector('#monet-status-bar .monet-pill');

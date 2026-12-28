@@ -11,15 +11,16 @@ including sensitive information in comments or announcements.
   The owner receives a reminder during the last 15 minutes and can extend to
   the next supported duration up to 24 hours, subject to other reservations.
 - Click a free slot in the two-day calendar to reserve it. Times use your browser's zone.
-  A booking blocks other users. Check in separately to record use. Choose a
-  duration that fits before the next person's booking. Early release clears
-  the owner's current reservation. Cancel future reservations in the calendar.
+  A booking blocks other users and counts as usage from its start time.
+  Release early by unchecking the card or ending use in the calendar. Cancel
+  a future reservation in the calendar.
 - Join the waiting list for a busy resource. All waiting members with the page
   connected get a popup when it becomes available. Arrival order is visible,
   with no exclusive hold. Leave manually or check in to leave automatically.
-- History measures declared sessions, not machine activity. It includes timed
-  rows still present at migration and sessions recorded since. Older deleted
-  sessions cannot be reconstructed. The end is release time or timer expiry.
+- History includes manual sessions and reservations. A cancelled future
+  booking adds no usage. When a manual session overlaps the same person's
+  reservation, only time outside the reservation is counted separately.
+  Reservations retained at migration are included.
 - Presence deduplicates connected tabs by member. The latest team announcement
   is shown at the top. Team chat keeps messages and allows browsing older
   ones. The last legacy announcement is imported as the first message.

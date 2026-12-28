@@ -12,7 +12,7 @@ const rows = async sql => (await db.query(sql)).rows;
  create table monet_last_used(monet_key text primary key,user_name text,updated_at timestamptz,comment text);
  create publication supabase_realtime for table monet_entries,monet_last_used;
  `);
- for (const file of ['20261215120000_monet_duration','20261215121000_team','20261216120000_monet_announcement','20261228120000_monet_chat']) {
+ for (const file of ['20261215120000_monet_duration','20261215121000_team','20261216120000_monet_announcement','20261228120000_monet_chat','20261228121000_booking_usage']) {
    await db.exec(readFileSync('supabase/migrations/'+file+'.sql','utf8'));
  }
  await db.exec('set role anon');
@@ -45,5 +45,25 @@ const rows = async sql => (await db.query(sql)).rows;
  assert.equal((await rows('select * from monet_messages')).length,2);
  await assert.rejects(db.exec("delete from monet_messages"),/permission denied/);
  await assert.rejects(db.exec("insert into monet_messages(user_name,message) values ('unknown','Hello')"),/check constraint/);
+ assert.equal((await rows("select * from monet_usage_history where source='booking'")).length,1);
+ await db.exec("delete from monet_bookings");
+ assert.equal((await rows("select * from monet_usage_history where source='booking'")).length,0);
+ await db.exec(`
+   reset role;
+   alter table monet_bookings disable trigger validate_booking;
+   insert into monet_bookings(user_name,choice,starts_at,ends_at)
+   values ('moshe','use_monet2',now()-interval '1 hour',now()+interval '5 hours');
+   insert into monet_history(user_name,choice,started_at,planned_end)
+   values ('moshe','use_monet2',now()-interval '30 minutes',now()+interval '4 hours');
+   set role anon;
+ `);
+ const active = await rows("select * from monet_usage_history where choice='use_monet2'");
+ assert.equal(active.length,1);
+ assert.equal(active[0].source,'booking');
+ await db.exec("delete from monet_bookings where choice='use_monet2'");
+ const ended = (await rows("select * from monet_booking_history where choice='use_monet2'"))[0];
+ assert(ended.released_at < ended.planned_end);
+ assert.equal((await rows("select * from monet_last_booking_use where choice='use_monet2'")).length,1);
+ await assert.rejects(db.exec('delete from monet_booking_history'), /permission denied/);
  console.log('Roster validation, history, queue and bookings OK');
 })().catch(e=>{console.error(e.message,e.where,e.detail);process.exitCode=1}).finally(()=>db.close());

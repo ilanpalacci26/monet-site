@@ -140,7 +140,13 @@ function wireCard(card, choice) {
   let debounceTimer;
   checkbox.addEventListener("change", () => {
     clearTimeout(debounceTimer);
-    save(choice, checkbox.checked ? "start" : "release", Number(hoursSelect.value), commentInput.value.trim());
+    const booking = currentBooking(choice.key);
+    if (!checkbox.checked && booking?.user_name === currentUser &&
+        !isActive(findEntry(currentUser,choice.key))) {
+      releaseBooking(booking);
+    } else {
+      save(choice, checkbox.checked ? "start" : "release", Number(hoursSelect.value), commentInput.value.trim());
+    }
   });
 
   hoursSelect.addEventListener("change", () => {
@@ -208,10 +214,12 @@ function refreshAllCards() {
     const holder = choice.monetKey ? occupant(choice.key) : null;
     const blockedByOther = Boolean(holder && holder.user_name !== currentUser);
 
-    checkbox.checked = mineActive;
+    const booking = choice.monetKey ? currentBooking(choice.key) : null;
+    const bookedByMe = booking?.user_name === currentUser && !mineActive;
+    checkbox.checked = mineActive || bookedByMe;
     checkbox.disabled = !ready || pending.has(choice.key) || !hasUser || blockedByOther;
-    if (hoursSelect) hoursSelect.disabled = !ready || pending.has(choice.key) || !hasUser || blockedByOther;
-    commentInput.disabled = !ready || (pending.has(choice.key) && pending.get(choice.key) !== "comment") || !hasUser || blockedByOther;
+    if (hoursSelect) hoursSelect.disabled = !ready || pending.has(choice.key) || !hasUser || blockedByOther || bookedByMe;
+    commentInput.disabled = !ready || (pending.has(choice.key) && pending.get(choice.key) !== "comment") || !hasUser || blockedByOther || bookedByMe;
 
     if (!hasUser) {
       hint.textContent = "Select your name above to update your own status.";
@@ -219,12 +227,15 @@ function refreshAllCards() {
     } else if (blockedByOther) {
       hint.textContent = `${capitalize(holder.user_name)} has this slot — wait until they're done.`;
       hint.classList.remove("hidden");
+    } else if (bookedByMe) {
+      hint.textContent = "Your reservation is in use. Uncheck to end it early.";
+      hint.classList.remove("hidden");
     } else {
       hint.classList.add("hidden");
     }
 
     if (hoursSelect && document.activeElement !== hoursSelect) {
-      const val = mineActive ? mine.hours : draft(choice).hours;
+      const val = mineActive ? mine.hours : bookedByMe ? booking.hours : draft(choice).hours;
       hoursSelect.value = String(val || DEFAULT_HOURS);
     }
     if (document.activeElement !== commentInput) {
@@ -242,6 +253,7 @@ function refreshAllCards() {
     }
 
     const active = activeEntriesFor(choice.key);
+    if (!active.length && booking) active.push({...booking, expires_at:booking.ends_at});
     list.innerHTML = active
       .map((e) => {
         const safeName = capitalize(e.user_name);
@@ -289,7 +301,7 @@ function renderMonetStatusBar() {
         subParts.push("Never used yet");
       }
       return `
-        <div class="monet-pill ${free ? "status-free" : holder.starts_at ? "status-reserved" : "status-busy"}">
+        <div class="monet-pill ${free ? "status-free" : "status-busy"}">
           <span class="dot"></span>
           <div class="monet-pill-text">
             <span class="monet-pill-title">${choice.monetLabel}</span>
@@ -401,6 +413,7 @@ function refreshEverything() {
 }
 
 let revision = 0;
+let latestBookedUse = {};
 async function loadEntries() {
   const token = ++revision;
   const result = await Promise.all([
@@ -408,7 +421,8 @@ async function loadEntries() {
     db.from("monet_last_used").select("*"),
     db.from("monet_bookings").select("*").gt("ends_at", new Date().toISOString()).order("starts_at"),
     db.from("monet_queue").select("*").order("joined_at").order("id"),
-    db.from("monet_history").select("*").order("started_at", {ascending:false}).order("id", {ascending:false}).range(historyOffset, historyOffset+20)
+    db.from("monet_usage_history").select("*").order("started_at", {ascending:false}).order("id", {ascending:false}).range(historyOffset, historyOffset+20),
+    db.from("monet_last_booking_use").select("*")
   ]);
   if (token !== revision) return;
   ready = !result.some(r => r.error);
@@ -417,17 +431,28 @@ async function loadEntries() {
     monetStatusBar.textContent = "Status unavailable · retrying…";
     return;
   }
-  const [rows, last, slots, queue, logs] = result.map(r => r.data);
+  const [rows, last, slots, queue, logs, lastBooked] = result.map(r => r.data);
   entries = rows;
   lastUsed = Object.fromEntries(last.map(row => [row.monet_key, row]));
   bookings = slots;
   waiting = queue;
   historyRows = logs;
+  latestBookedUse = Object.fromEntries(lastBooked.map(row => [row.choice,row]));
   refreshEverything();
 }
 
 function latestUse(choice) {
   let latest = lastUsed[choice.monetKey];
+  const completedBooking = latestBookedUse[choice.key];
+  if (completedBooking && (!latest || Date.parse(completedBooking.updated_at) > Date.parse(latest.updated_at))) {
+    latest = completedBooking;
+  }
+  for (const booking of bookings) {
+    if (booking.choice === choice.key && Date.parse(booking.ends_at) <= Date.now() &&
+        (!latest || Date.parse(booking.ends_at) > Date.parse(latest.updated_at))) {
+      latest = {...booking,updated_at:booking.ends_at};
+    }
+  }
   for (const row of entries) {
     if (row.choice !== choice.key || isActive(row)) continue;
     if (!latest || Date.parse(row.expires_at) > Date.parse(latest.updated_at)) {
