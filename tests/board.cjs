@@ -7,9 +7,38 @@ const path = require('node:path');
   try {
     const ctx = await browser.newContext();
     const errors = [];
+    await ctx.addInitScript(() => {
+      let currentSubscription;
+      const subscription = {
+        endpoint:'https://fcm.googleapis.com/fcm/send/test',
+        toJSON() { return {endpoint:this.endpoint,keys:{p256dh:'test',auth:'test'}}; },
+        async unsubscribe() { currentSubscription=null; return true; }
+      };
+      const registration = {pushManager:{
+        getSubscription:async()=>currentSubscription,
+        subscribe:async()=>currentSubscription=subscription
+      }};
+      Object.defineProperty(navigator,'serviceWorker',{value:{
+        register:async()=>registration,ready:Promise.resolve(registration)
+      }});
+    });
     ctx.on('page', p => p.on('pageerror', e => errors.push(e.message)));
-    await ctx.route('**/*', route => {
+    await ctx.route('**/*', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname === '/.netlify/functions/monet-chat') {
+        if (route.request().method() === 'GET') return route.fulfill({json:{publicKey:'AQI'}});
+        const data = route.request().postDataJSON();
+        if (data.action === 'message') {
+          const row = {id:Date.now(),user_name:data.user,message:data.message,created_at:new Date().toISOString()};
+          await ctx.pages()[0].evaluate(item=>{
+            const rows=JSON.parse(localStorage.monet_messages || '[]');
+            localStorage.monet_messages=JSON.stringify([...rows,item]);
+            statusBus.postMessage({});
+          },row);
+          return route.fulfill({json:{message:row}});
+        }
+        return route.fulfill({json:{ok:true}});
+      }
       if (url.hostname === 'board.test') {
         return route.fulfill({path: path.resolve('.' + (url.pathname === '/' ? '/index.html' : url.pathname))});
       }
@@ -44,7 +73,7 @@ const path = require('node:path');
               },
               maybeSingle() { return {data:this.data?.[0] || null}; },
               single() { return {data:JSON.parse(localStorage[table])[0]}; },
-              order(){return this},gt(){return this},range(){return this},
+              order(){return this},gt(){return this},range(){return this},limit(){return this},
               select() {
                 if ('value' in this) {
                   const r = this.value;
@@ -102,12 +131,19 @@ const path = require('node:path');
     await a.fill('#message','<b>Monet 1?</b>');
     await a.click('#announce button');
     await b.waitForSelector('#announcement-banner');
-    assert.equal(await b.textContent('#announcement-text'),'<b>Monet 1?</b>');
-    assert.match(await a.textContent('#delivery-status'),/Published/);
+    assert.match(await b.textContent('#chat-messages'),/<b>Monet 1\?<\/b>/);
+    assert.equal(await a.locator('.chat-message').count(),1);
+    await a.fill('#message','Second message');
+    await a.click('#announce button');
+    await b.waitForFunction(()=>document.querySelectorAll('.chat-message').length===2);
+    await b.click('#push-toggle');
+    await b.waitForSelector('#push-toggle:text("Disable")');
+    await b.click('#push-toggle');
+    await b.waitForSelector('#push-toggle:text("Enable")');
     assert.equal(await b.locator('#announcement-banner b').count(),0);
     assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth),375);
     await b.reload();
-    assert.equal(await b.textContent('#announcement-text'),'<b>Monet 1?</b>');
+    assert.match(await b.textContent('#chat-messages'),/<b>Monet 1\?<\/b>/);
     await b.locator('#queues button').first().click();
     await b.waitForSelector('#queues button:text("Leave")');
     await a.evaluate(()=>{
@@ -139,7 +175,7 @@ const path = require('node:path');
     assert(await visitor.locator('main').isVisible());
     assert.equal(await visitor.locator('[data-user=moshe]').getAttribute('aria-pressed'),'true');
     await visitor.waitForSelector('#announcement-banner');
-    assert.equal(await visitor.textContent('#announcement-text'),'<b>Monet 1?</b>');
+    assert.equal(await visitor.locator('.chat-message').count(),2);
     assert.deepEqual(errors,[]);
     console.log('Two tabs OK');
   } finally { await browser.close(); }

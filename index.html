@@ -4,8 +4,11 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Planning équipe</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎨</text></svg>" />
-<link rel="stylesheet" href="style.css?v=4" />
+<meta name="theme-color" content="#141b4d" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icons/monet-192.png" />
+<link rel="apple-touch-icon" href="/icons/monet-192.png" />
+<link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
 
@@ -36,13 +39,25 @@
 
   <div id="monet-status-bar" class="monet-status-bar"></div>
 
-  <form id="announce">
-    <label for="message">Team announcement <small id="connection"></small></label>
-    <input id="message" required maxlength="280" autocomplete="off" placeholder="Message for the top of the board" />
-    <button disabled>Publish</button>
-    <small>The latest message is visible to everyone who opens the board.</small>
-    <p id="delivery-status" role="status"></p>
-  </form>
+  <section id="discussion" class="panel" aria-labelledby="discussion-title">
+    <div class="discussion-header">
+      <h2 id="discussion-title">Team chat</h2>
+      <div class="discussion-actions">
+        <button id="install-app" type="button" hidden>Install app</button>
+        <button id="push-toggle" type="button" hidden>Enable notifications</button>
+      </div>
+    </div>
+    <p id="push-status" role="status" hidden></p>
+    <button id="older-messages" type="button" hidden>Load older messages</button>
+    <div id="chat-messages" role="log" aria-label="Team chat messages" tabindex="0"></div>
+    <p id="chat-empty">Loading messages…</p>
+    <form id="announce">
+      <label for="message">Message <small id="connection"></small></label>
+      <input id="message" required maxlength="280" autocomplete="off" placeholder="Write to the team" />
+      <button disabled>Send</button>
+      <p id="delivery-status" role="status"></p>
+    </form>
+  </section>
   <p class="intro muted">Choose a duration before checking a box. Default 6h. Times are local. Changing the duration keeps the original start time.</p>
 
   <div class="choice-grid" id="choice-grid">
@@ -89,8 +104,9 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=4"></script>
-<script src="announcements.js?v=4"></script>
+<script src="app.js?v=5"></script>
+<script src="announcements.js?v=5"></script>
+<script src="notifications.js?v=5"></script>
 <script src="team.js?v=4"></script>
 </body>
 </html>

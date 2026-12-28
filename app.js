@@ -444,11 +444,11 @@ function startBoard() {
   for (const table of ["monet_entries","monet_last_used","monet_bookings","monet_queue","monet_history"]) {
     channel.on("postgres_changes", { event: "*", schema: "public", table }, loadEntries);
   }
-  channel.on("postgres_changes", { event: "*", schema: "public", table: "monet_announcement" }, loadAnnouncement);
+  channel.on("postgres_changes", { event: "*", schema: "public", table: "monet_messages" }, loadMessages);
   channel.subscribe(status => {
     if (status === "SUBSCRIBED") {
       loadEntries();
-      loadAnnouncement();
+      loadMessages();
     }
   });
   window.addEventListener("online", loadEntries);

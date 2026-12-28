@@ -21,8 +21,12 @@ including sensitive information in comments or announcements.
   rows still present at migration and sessions recorded since. Older deleted
   sessions cannot be reconstructed. The end is release time or timer expiry.
 - Presence deduplicates connected tabs by member. The latest team announcement
-  is stored in Supabase and shown at the top of the board. Publishing a new
-  announcement replaces the previous one.
+  is shown at the top. Team chat keeps messages and allows browsing older
+  ones. The last legacy announcement is imported as the first message.
+- Install Monet from a supported browser. On iPhone or iPad, add it to Home
+  Screen from Safari and open it from its icon. Enable web push inside chat.
+  Notifications work on a per-browser, per-device basis. On this shared
+  board, notifications may show messages on the device lock screen.
 
 ## Local tests
 
@@ -43,6 +47,8 @@ Keep public channels enabled for the board's announcements and presence.
 The migrations apply server-side duration and reservation rules, retain
 legacy usage history and allow new records for the three current names.
 
-The Netlify project publishes from the default branch. For local testing,
+The Netlify project publishes from the default branch. The chat function
+uses Netlify Blobs for opt-in subscriptions and a stable Web Push key pair.
+Its production origin is set in netlify/functions/monet-chat.mjs. For local testing,
 serve the folder with npx http-server -p 8080. config.js targets the live
 Supabase project, so use a separate project for manual write tests.

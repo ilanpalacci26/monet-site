@@ -381,6 +381,27 @@ main {
 #announce label, #announce > small { grid-column: 1 / -1; }
 #delivery-status { grid-column: 1 / -1; margin: 0; font-size: .9rem; font-weight: 600; }
 #delivery-status:empty { display: none; }
+.discussion-header, .discussion-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.discussion-header { justify-content:space-between; margin-bottom:12px; }
+.discussion-header h2 { margin:0; }
+#discussion { margin:0 0 16px; }
+#discussion #announce { box-shadow:none; border-radius:0; padding:12px 0 0; margin:0; }
+#chat-messages { display:flex; flex-direction:column; gap:8px; overflow:auto; max-height:310px; }
+#chat-messages:empty { display:none; }
+#chat-empty, #push-status { margin:6px 0 12px; }
+#older-messages { margin-bottom:10px; }
+.chat-message {
+  align-self:flex-start;
+  width:fit-content;
+  max-width:92%;
+  padding:8px 12px;
+  background:#f0f3f8;
+  border-radius:10px;
+}
+.chat-message.own { align-self:flex-end; background:#e1f1f4; }
+.chat-message header { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; font-size:.82rem; }
+.chat-message time { color:#5f637c; font-size:.75rem; }
+#discussion .chat-message p { margin:4px 0 0; color:var(--navy); overflow-wrap:anywhere; white-space:pre-wrap; }
 #announce label { font-weight: 700; }
 #announce small { font-weight: 400; color: #575d79; }
 #connection { margin-left: 8px; }
