@@ -5,7 +5,6 @@ const connection = document.querySelector("#connection");
 const deliveryStatus = document.querySelector("#delivery-status");
 const inbox = document.querySelector("#inbox");
 const pageTitle = document.title;
-let connected = false;
 let sending = false;
 const announcementBanner = document.querySelector("#announcement-banner");
 const CHAT_API = "/.netlify/functions/monet-chat";
@@ -71,16 +70,14 @@ function addChatRows(rows, {prepend=false} = {}) {
   }
 }
 
-async function loadMessages() {
-  const {data,error} = await db.from("monet_messages").select("id,user_name,message,created_at")
-    .order("id",{ascending:false}).limit(messagePageSize);
+function latestMessageId() {
+  return messageRows.at(-1)?.id;
+}
+
+function displayMessages(rows) {
   const empty = document.querySelector("#chat-empty");
-  if (error) {
-    if (!messageRows.length) empty.textContent = "Could not load messages. Retrying…";
-    return;
-  }
-  if (!messageRows.length) olderMessages.hidden = data.length < messagePageSize;
-  addChatRows(data);
+  if (!messageRows.length) olderMessages.hidden = rows.length < messagePageSize;
+  addChatRows(rows);
   empty.hidden = messageRows.length > 0;
   empty.textContent = "No messages yet.";
 }
@@ -90,8 +87,7 @@ olderMessages.onclick = async () => {
   loadingOlder = true;
   olderMessages.disabled = true;
   try {
-    const {data,error} = await db.from("monet_messages").select("id,user_name,message,created_at")
-      .lt("id",messageRows[0].id).order("id",{ascending:false}).limit(messagePageSize);
+    const {messages:data,error} = await boardRequest(new URLSearchParams({before:messageRows[0].id}));
     if (error) {
       showToast("Could not load older messages.");
       return;
@@ -133,34 +129,6 @@ function popup(title, text, action) {
   if (inbox.childElementCount > 20) inbox.lastElementChild.remove();
   updateTitle();
   return item;
-}
-
-let announcements;
-function renderPresence() {
-  const profiles = Object.values(announcements.presenceState()).flat();
-  const online = USERS.filter(user => profiles.some(profile => profile.user === user));
-  document.querySelector("#presence").textContent = "Online · " +
-    (online.map(capitalize).join(", ") || "—");
-}
-
-function trackPresence() {
-  if (connected && currentUser) announcements.track({user:currentUser});
-}
-
-function startChannels() {
-  announcements = db.channel("monet-board-v2", {
-    config: { presence: { enabled: true } }
-  })
-    .on("presence", {event:"sync"}, renderPresence);
-  loadMessages();
-  setInterval(loadMessages,15000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadMessages(); });
-  announcements.subscribe(status => {
-    connected = status === "SUBSCRIBED";
-    updateSend();
-    if (connected) trackPresence();
-    else document.querySelector("#presence").textContent = "Presence unavailable";
-  });
 }
 
 message.addEventListener("input", updateSend);

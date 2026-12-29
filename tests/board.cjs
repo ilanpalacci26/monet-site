@@ -7,7 +7,36 @@ const path = require('node:path');
   try {
     const ctx = await browser.newContext();
     const errors = [];
+    const state = {entries:[],last_used:[],bookings:[],waiting:[],history:[],last_booked:[],messages:[],online:[]};
+    let id = 0;
+    const instant = () => new Date().toISOString();
+    function change(data) {
+      const existing = state.entries.find(row=>row.id===data.id);
+      if (data.action === 'entry') {
+        if (data.mode === 'release') state.entries = state.entries.filter(row=>row!==existing);
+        else {
+          const row = existing || {id:++id,user_name:data.user,choice:data.choice,created_at:instant()};
+          row.comment = data.comment;
+          row.updated_at = instant();
+          if (data.hours) {
+            row.hours = data.hours;
+            row.expires_at = new Date(Date.parse(row.created_at)+row.hours*3600000).toISOString();
+          }
+          if (!existing) state.entries.push(row);
+        }
+      }
+      if (data.action === 'book') {
+        state.bookings.push({id:++id,user_name:data.user,choice:data.choice,starts_at:data.start,hours:data.hours,
+          ends_at:new Date(Date.parse(data.start)+data.hours*3600000).toISOString()});
+      }
+      if (data.action === 'cancel_booking') state.bookings = state.bookings.filter(row=>row.id!==data.id);
+      if (data.action === 'join') state.waiting.push({id:++id,user_name:data.user,choice:data.choice});
+      if (data.action === 'leave') state.waiting = state.waiting.filter(row=>row.id!==data.id);
+      return {data:[{id}]};
+    }
     await ctx.addInitScript(() => {
+      const originalInterval = window.setInterval.bind(window);
+      window.setInterval = (fn,delay,...args)=>originalInterval(fn,delay===30000 ? 300 : delay,...args);
       let currentSubscription;
       const subscription = {
         endpoint:'https://fcm.googleapis.com/fcm/send/test',
@@ -29,79 +58,21 @@ const path = require('node:path');
         if (route.request().method() === 'GET') return route.fulfill({json:{publicKey:'AQI'}});
         const data = route.request().postDataJSON();
         if (data.action === 'message') {
-          const row = {id:Date.now(),user_name:data.user,message:data.message,created_at:new Date().toISOString()};
-          await ctx.pages()[0].evaluate(item=>{
-            const rows=JSON.parse(localStorage.monet_messages || '[]');
-            localStorage.monet_messages=JSON.stringify([...rows,item]);
-            statusBus.postMessage({});
-          },row);
+          const row = {id:++id,user_name:data.user,message:data.message,created_at:instant()};
+          state.messages.push(row);
           return route.fulfill({json:{message:row}});
         }
         return route.fulfill({json:{ok:true}});
       }
-      if (url.hostname === 'board.test') {
-        return route.fulfill({path: path.resolve('.' + (url.pathname === '/' ? '/index.html' : url.pathname))});
+      if (url.pathname === '/.netlify/functions/monet-board') {
+        if (route.request().method() === 'POST') return route.fulfill({json:change(route.request().postDataJSON())});
+        const viewer = url.searchParams.get('user');
+        if (viewer && !state.online.includes(viewer)) state.online.push(viewer);
+        return route.fulfill({json:{...state,history:state.bookings.map(row=>({
+          ...row,started_at:row.starts_at,planned_end:row.ends_at,source:'booking'
+        }))}});
       }
-      return route.fulfill({contentType:'application/javascript', body:`
-        const statusBus = new BroadcastChannel('monet_status');
-        window.supabase = {createClient: () => ({
-          channel(name) {
-            const bus = new BroadcastChannel(name);
-            return {
-              on(type, filter, fn) {
-                if(type === 'presence') this.sync = fn;
-                else bus.addEventListener('message', e => {
-                  if (type !== 'broadcast' || filter.event === e.data.event) fn(e.data);
-                });
-                return this;
-              },
-              presenceState(){return {test:this.profile ? [this.profile] : []}},
-              track(profile){this.profile = profile; this.sync();},
-              subscribe(fn) { fn('SUBSCRIBED'); return this; },
-              send(data) { bus.postMessage(data); return Promise.resolve('ok'); }
-            };
-          },
-          from(table) {
-            return {
-              insert(row) { this.value = {...row,id:1}; return this; },
-              update(row) { this.value = {...JSON.parse(localStorage[table])[0],...row}; return this; },
-              delete() { this.value = null; return this; },
-              eq() { return this; },
-              upsert(row) {
-                this.value = {...row,published_at:new Date().toISOString()};
-                return this;
-              },
-              maybeSingle() { return {data:this.data?.[0] || null}; },
-              single() { return {data:JSON.parse(localStorage[table])[0]}; },
-              order(){return this},gt(){return this},range(){return this},limit(){return this},
-              select() {
-                if ('value' in this) {
-                  const r = this.value;
-                  if (r) {
-                    r.updated_at = new Date().toISOString();
-                    if (table === 'monet_entries') {
-                      r.created_at ||= r.updated_at;
-                      r.expires_at = new Date(Date.parse(r.created_at)+r.hours*3600000).toISOString();
-                    }
-                    if (table === 'monet_bookings') r.ends_at = new Date(Date.parse(r.starts_at)+r.hours*3600000).toISOString();
-                  }
-                  localStorage[table] = JSON.stringify(this.value ? [this.value] : []);
-                  statusBus.postMessage({});
-                  this.data = [{id:1}];
-                  return this;
-                }
-                this.data = JSON.parse(localStorage[table] || '[]');
-                if (table === 'monet_usage_history') {
-                  this.data = JSON.parse(localStorage.monet_bookings || '[]').map(row=>({
-                    ...row,started_at:row.starts_at,planned_end:row.ends_at,source:'booking'
-                  }));
-                }
-                return this;
-              }
-            };
-          }
-        })};
-      `});
+      return route.fulfill({path:path.resolve('.'+(url.pathname === '/' ? '/index.html' : url.pathname))});
     });
     const a = await ctx.newPage(), b = await ctx.newPage();
     await b.setViewportSize({width:375,height:760});
@@ -116,7 +87,7 @@ const path = require('node:path');
     assert(await a.locator('main').isVisible());
     await a.click('[data-user=ilanp]');
     await b.click('[data-user=moshe]');
-    assert.match(await a.textContent('#presence'),/Ilanp/);
+    await a.waitForFunction(()=>document.querySelector('#presence').textContent.includes('Ilanp'));
     assert.equal(await a.locator('.user-btn').count(),3);
     assert.equal(await a.locator('[data-user=janos]').count(),0);
     assert.deepEqual(await a.locator('.hours-select').evaluateAll(ls=>ls.map(s=>s.value)),['6','6','6','6']);
@@ -125,7 +96,7 @@ const path = require('node:path');
     await a.locator('.my-checkbox').first().click();
     await b.waitForSelector('.status-busy');
     await b.waitForSelector('#calendar .calendar-event.active',{state:'attached'});
-    const row = () => a.evaluate(()=>JSON.parse(localStorage.monet_entries)[0]);
+    const row = () => ({...state.entries[0]});
     const first = await row();
     assert.equal(Date.parse(first.expires_at)-Date.parse(first.created_at),10800000);
     await a.locator('textarea').first().fill('draft');
@@ -138,7 +109,7 @@ const path = require('node:path');
     await a.click('#announce button');
     await b.waitForSelector('#announcement-banner');
     assert.match(await b.textContent('#chat-messages'),/<b>Monet 1\?<\/b>/);
-    assert.equal(await a.locator('.chat-message').count(),1);
+    await a.waitForFunction(()=>document.querySelectorAll('.chat-message').length===1);
     await a.fill('#message','Second message');
     await a.click('#announce button');
     await b.waitForFunction(()=>document.querySelectorAll('.chat-message').length===2);
@@ -149,16 +120,13 @@ const path = require('node:path');
     assert.equal(await b.locator('#announcement-banner b').count(),0);
     assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth),375);
     await b.reload();
+    await b.waitForSelector('#announcement-banner');
     assert.match(await b.textContent('#chat-messages'),/<b>Monet 1\?<\/b>/);
     await b.locator('#queues button').first().click();
     await b.waitForSelector('#queues button:text("Leave")');
-    await a.evaluate(()=>{
-      const r = JSON.parse(localStorage.monet_entries)[0];
-      r.expires_at = new Date(Date.now()+14*60000).toISOString();
-      r.created_at = new Date(Date.parse(r.expires_at)-21600000).toISOString();
-      localStorage.monet_entries = JSON.stringify([r]);
-      return loadEntries();
-    });
+    state.entries[0].expires_at = new Date(Date.now()+14*60000).toISOString();
+    state.entries[0].created_at = new Date(Date.parse(state.entries[0].expires_at)-21600000).toISOString();
+    await a.evaluate(()=>loadEntries());
     await a.click('#inbox button:text("Extend")');
     await a.waitForFunction(()=>findEntry('ilanp','use_monet1')?.hours===8 && pending.size===0);
     await a.locator('.my-checkbox').first().click();
@@ -172,13 +140,9 @@ const path = require('node:path');
     const booking = a.locator('#calendar .calendar-event.booked');
     await booking.waitFor({state:'attached'});
     assert.match(await a.textContent('#history'),/Reserved/);
-    await a.evaluate(()=>{
-      const row = JSON.parse(localStorage.monet_bookings)[0];
-      row.starts_at = new Date(Date.now()-60000).toISOString();
-      row.ends_at = new Date(Date.now()+21540000).toISOString();
-      localStorage.monet_bookings = JSON.stringify([row]);
-      return loadEntries();
-    });
+    state.bookings[0].starts_at = new Date(Date.now()-60000).toISOString();
+    state.bookings[0].ends_at = new Date(Date.now()+21540000).toISOString();
+    await a.evaluate(()=>loadEntries());
     await a.waitForSelector('#monet-status-bar .status-busy');
     assert.match(await a.textContent('#history'),/In use \(reservation\)/);
     const inUse = a.locator('.my-checkbox').first();

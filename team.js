@@ -42,15 +42,15 @@ async function releaseBooking(booking) {
   pending.set(booking.choice,"release");
   refreshAllCards();
   try {
-    return await write(db.from("monet_bookings").delete().eq("id",booking.id));
+    return await write({action:"cancel_booking",id:booking.id,user:currentUser});
   } finally {
     pending.delete(booking.choice);
     refreshEverything();
   }
 }
 
-async function write(request) {
-  const {error, data} = await request.select("id");
+async function write(action) {
+  const {error,data} = await boardRequest(null,action);
   if (error || !data?.length) {
     const reason = error?.message || "";
     showToast(reason.includes("slot_taken") ? "That time overlaps a session or reservation." :
@@ -277,10 +277,10 @@ book.onsubmit = async event => {
   reserve.disabled = true;
   reservationStatus.textContent = "Reserving…";
   try {
-    const {error,data} = await db.from("monet_bookings").insert({
-      user_name:user,choice:book.elements.choice.value,starts_at:bookingStart().toISOString(),
+    const {error,data} = await boardRequest(null,{
+      action:"book",user,choice:book.elements.choice.value,start:bookingStart().toISOString(),
       hours:Number(book.elements.hours.value)
-    }).select("id");
+    });
     await loadEntries();
     if (error || !data?.length) {
       reservationStatus.textContent = reservationError(error);
@@ -322,8 +322,8 @@ function renderQueue() {
     const holder = occupant(key);
     const names = rows.map((r,i) => (i+1)+". "+capitalize(r.user_name)).join(" · ");
     const toggle = button(mine ? "Leave" : "Join", () => write(mine ?
-      db.from("monet_queue").delete().eq("id",mine.id) :
-      db.from("monet_queue").insert({choice:key,user_name:currentUser})));
+      {action:"leave",id:mine.id,user:currentUser} :
+      {action:"join",choice:key,user:currentUser}));
     toggle.disabled = !currentUser || (!mine && (!holder || holder.user_name === currentUser));
     line(grid,resource.monetLabel+" · "+(names || "Nobody waiting"),toggle);
     if (holder || !mine) notified.delete(key);
@@ -404,7 +404,7 @@ function selectMember(user) {
   renderIdentity();
   refreshEverything();
   updateSend();
-  trackPresence();
+  loadEntries();
 }
 
 document.querySelectorAll(".user-btn").forEach(button => {
@@ -413,4 +413,4 @@ document.querySelectorAll(".user-btn").forEach(button => {
 
 renderIdentity();
 startBoard();
-startChannels();
+updateSend();

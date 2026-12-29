@@ -1,6 +1,6 @@
 [build]
   publish = "dist"
-  command = "mkdir -p dist && cp -r index.html style.css config.js app.js announcements.js notifications.js team.js manifest.webmanifest sw.js icons dist/"
+  command = "mkdir -p dist && cp -r index.html style.css app.js announcements.js notifications.js team.js manifest.webmanifest sw.js icons dist/"
 
 [[headers]]
   for = "/sw.js"

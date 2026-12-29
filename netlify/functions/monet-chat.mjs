@@ -1,12 +1,9 @@
 import {createHash} from "node:crypto";
 import {getStore} from "@netlify/blobs";
 import webpush from "web-push";
-import supabase from "../../config.js";
-
-const members = new Set(["ilanh","ilanp","moshe"]);
+import {boardOrigin,database,members,reply} from "../lib/planning.mjs";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const key = endpoint => createHash("sha256").update(endpoint).digest("hex");
-const reply = (data,status=200) => Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 const subscriptions = () => getStore({name:"monet-push-v1",consistency:"strong"});
 
 function acceptedEndpoint(value) {
@@ -52,41 +49,37 @@ async function sendPush(vapid,row,ownEndpoint) {
   }
 }
 
-async function callMessages(path,options={}) {
-  return fetch(supabase.SUPABASE_URL+"/rest/v1/monet_messages"+path,{
-    ...options, signal:AbortSignal.timeout(7000),
-    headers:{apikey:supabase.SUPABASE_ANON_KEY,...options.headers}
-  });
-}
-
 async function postMessage(data,vapid) {
   const content = typeof data.message === "string" ? data.message.trim() : "";
   if (!members.has(data.user) || !content || content.length > 280 ||
       typeof data.requestId !== "string" || !uuid.test(data.requestId)) return reply({error:"invalid_message"},400);
-  const result = await callMessages("",{
-    method:"POST",
-    headers:{"Content-Type":"application/json",Prefer:"return=representation"},
-    body:JSON.stringify({request_id:data.requestId,user_name:data.user,message:content})
-  });
-  if (result.status === 409) {
-    const existing = await callMessages("?request_id=eq."+data.requestId);
-    if (existing.ok) {
-      const [row] = await existing.json();
-      if (row?.user_name === data.user && row.message === content) return reply({message:row});
+  const sql = database();
+  const findExisting = async () => {
+    const [row] = await sql`select id::float8 as id,user_name,message,created_at
+      from monet_messages where request_id = ${data.requestId}`;
+    return row?.user_name === data.user && row.message === content ? row : null;
+  };
+  let row;
+  try {
+    const existing = await findExisting();
+    if (existing) return reply({message:existing});
+    [row] = await sql`insert into monet_messages(request_id,user_name,message)
+      values (${data.requestId},${data.user},${content})
+      returning id::float8 as id,user_name,message,created_at`;
+  } catch (error) {
+    if (error.code === "23505") {
+      const existing = await findExisting();
+      if (existing) return reply({message:existing});
     }
-  }
-  if (!result.ok) {
-    const failure = await result.json().catch(()=>null);
-    if (failure?.message === "chat_rate_limited") return reply({error:"rate_limited"},429);
+    if (error.message === "chat_rate_limited") return reply({error:"rate_limited"},429);
     return reply({error:"message_unavailable"},502);
   }
-  const [row] = await result.json();
   await sendPush(vapid,row,data.endpoint).catch(()=>{});
   return reply({message:row},201);
 }
 
 export default async function handler(request) {
-  if (new URL(request.url).origin !== "https://genuine-sable-1d6c67.netlify.app") {
+  if (new URL(request.url).origin !== boardOrigin) {
     return reply({error:"unavailable"},404);
   }
   if (request.method === "GET") {

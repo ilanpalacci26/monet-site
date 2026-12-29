@@ -15,9 +15,19 @@ const DEFAULT_HOURS = 6;
 
 // ---- Supabase client ------------------------------------------------------
 
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
-});
+const BOARD_API = "/.netlify/functions/monet-board";
+
+async function boardRequest(params,action) {
+  try {
+    const response = await fetch(BOARD_API+(params ? "?"+params : ""),action ? {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(action)
+    } : {cache:"no-store"});
+    const data = await response.json();
+    return response.ok ? data : {error:{message:data.error}};
+  } catch {
+    return {error:{message:"unavailable"}};
+  }
+}
 
 // ---- State ----------------------------------------------------------------
 
@@ -114,7 +124,7 @@ function buildCardSkeleton(choice) {
       </label>
       ${hoursMarkup}
     </div>
-    <textarea class="comment-input" placeholder="Add a comment (optional)"></textarea>
+    <textarea class="comment-input" maxlength="500" placeholder="Add a comment (optional)"></textarea>
     <p class="pick-name-hint muted">Select your name above to update your own status.</p>
     <ul class="active-list"></ul>
   `;
@@ -381,13 +391,10 @@ async function save(choice, action, hours, comment) {
   pending.set(choice.key, action);
   refreshAllCards();
   try {
-    const table = db.from("monet_entries");
-    const request = !mine
-      ? table.insert({ user_name: user, choice: choice.key, ...values })
-      : (action === "release" ? table.delete() : table.update(values))
-          .eq("id", mine.id).eq("updated_at", mine.updated_at);
-    if (mine && !start && mine.expires_at) request.gt("expires_at", now.toISOString());
-    const { error, data } = await request.select("id");
+    const {error,data} = await boardRequest(null,{
+      action:"entry",mode:action,user,choice:choice.key,
+      id:mine?.id,updatedAt:mine?.updated_at,...values
+    });
     if (error || data?.length !== 1) {
       showToast(error?.message?.includes("slot_taken") ? "Overlaps a reservation. Choose a shorter duration." : error?.message?.includes("monet_already_in_use")
         ? "Already in use." : "Status changed or save failed. Check and retry.");
@@ -416,22 +423,24 @@ let revision = 0;
 let latestBookedUse = {};
 async function loadEntries() {
   const token = ++revision;
-  const result = await Promise.all([
-    db.from("monet_entries").select("*"),
-    db.from("monet_last_used").select("*"),
-    db.from("monet_bookings").select("*").gt("ends_at", new Date().toISOString()).order("starts_at"),
-    db.from("monet_queue").select("*").order("joined_at").order("id"),
-    db.from("monet_usage_history").select("*").order("started_at", {ascending:false}).order("id", {ascending:false}).range(historyOffset, historyOffset+20),
-    db.from("monet_last_booking_use").select("*")
-  ]);
+  const params = new URLSearchParams({history:historyOffset});
+  if (currentUser) params.set("user",currentUser);
+  const after = latestMessageId();
+  if (after) params.set("after",after);
+  const result = await boardRequest(params);
   if (token !== revision) return;
-  ready = !result.some(r => r.error);
+  ready = !result.error;
   if (!ready) {
     refreshAllCards();
     monetStatusBar.textContent = "Status unavailable · retrying…";
+    document.querySelector("#presence").textContent = "Presence unavailable";
+    if (!after) document.querySelector("#chat-empty").textContent = "Could not load messages. Retrying…";
     return;
   }
-  const [rows, last, slots, queue, logs, lastBooked] = result.map(r => r.data);
+  const {entries:rows,last_used:last,bookings:slots,waiting:queue,history:logs,last_booked:lastBooked} = result;
+  displayMessages(result.messages);
+  document.querySelector("#presence").textContent = "Online · " +
+    (result.online.map(capitalize).join(", ") || "—");
   entries = rows;
   lastUsed = Object.fromEntries(last.map(row => [row.monet_key, row]));
   bookings = slots;
@@ -465,20 +474,25 @@ function latestUse(choice) {
 function startBoard() {
   renderBoard();
   loadEntries();
-  const channel = db.channel("monet_status");
-  for (const table of ["monet_entries","monet_last_used","monet_bookings","monet_queue","monet_history"]) {
-    channel.on("postgres_changes", { event: "*", schema: "public", table }, loadEntries);
+  let lastInteraction = Date.now();
+  const idleLimit = 15*60*1000;
+  const resume = () => {
+    lastInteraction = Date.now();
+    if (!document.hidden) loadEntries();
+  };
+  const noticeActivity = () => {
+    if (Date.now()-lastInteraction >= idleLimit) resume();
+    else lastInteraction = Date.now();
+  };
+  window.addEventListener("online",resume);
+  window.addEventListener("focus",resume);
+  document.addEventListener("visibilitychange",() => { if (!document.hidden) resume(); });
+  for (const event of ["pointerdown","keydown","scroll"]) {
+    window.addEventListener(event,noticeActivity,{passive:true});
   }
-  channel.on("postgres_changes", { event: "*", schema: "public", table: "monet_messages" }, loadMessages);
-  channel.subscribe(status => {
-    if (status === "SUBSCRIBED") {
-      loadEntries();
-      loadMessages();
-    }
-  });
-  window.addEventListener("online", loadEntries);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadEntries(); });
-  setInterval(loadEntries, 60000);
+  setInterval(() => {
+    if (!document.hidden && Date.now()-lastInteraction < idleLimit) loadEntries();
+  },30000);
   setInterval(refreshEverything, 5000);
 }
 

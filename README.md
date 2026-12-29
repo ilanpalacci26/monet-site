@@ -32,7 +32,7 @@ including sensitive information in comments or announcements.
 ## Local tests
 
 Use Node 24 with Microsoft Edge installed. Tests run in isolated PGlite
-databases and a two-tab browser with simulated Supabase Realtime.
+databases and a two-tab browser with a simulated Planning API.
 
     npm install --no-save --no-package-lock playwright@1.66.0 @electric-sql/pglite@0.6.3
     node tests/duration.cjs
@@ -41,15 +41,16 @@ databases and a two-tab browser with simulated Supabase Realtime.
 
 ## Deployment
 
-Apply the migrations under supabase/migrations in timestamp order. They
-require the existing monet_entries, monet_last_used and
-trg_enforce_single_monet_holder, plus the supabase_realtime publication.
-Keep public channels enabled for the board's announcements and presence.
-The migrations apply server-side duration and reservation rules, retain
-legacy usage history and allow new records for the three current names.
+The site deploys from the default branch to Netlify. The database is a
+dedicated Neon Free PostgreSQL project. The two Netlify functions use
+MONET_DATABASE_URL from the production Functions secret. Its SQL role
+inherits only the board's existing data permissions. The browser refreshes
+the board every 30 seconds while visible and recently used, on return to the
+tab and after local changes. Polling pauses after 15 minutes of inactivity. A single request fetches board state and new chat messages.
+Push subscriptions and the Web Push key pair remain in private Netlify Blobs.
 
-The Netlify project publishes from the default branch. The chat function
-uses Netlify Blobs for opt-in subscriptions and a stable Web Push key pair.
-Its production origin is set in netlify/functions/monet-chat.mjs. For local testing,
-serve the folder with npx http-server -p 8080. config.js targets the live
-Supabase project, so use a separate project for manual write tests.
+For a new database, apply database/bootstrap.sql, then the historical SQL
+migrations under supabase/migrations in order, skipping statements that
+alter the Supabase-specific publication. Apply future SQL migrations to
+Neon before deploying API changes that depend on them. Do not include
+database credentials or real records in source control.
