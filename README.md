@@ -43,7 +43,8 @@ databases and a two-tab browser with a simulated Planning API.
 
 The site deploys from the default branch to Netlify. The database is a
 dedicated Neon Free PostgreSQL project. The two Netlify functions use
-MONET_DATABASE_URL from the production Functions secret. Its SQL role
+MONET_DATABASE_URL from a Netlify secret set in the production context.
+Redeploy Netlify after changing that secret. Its SQL role
 inherits only the board's existing data permissions. The browser refreshes
 the board every 30 seconds while visible and recently used, on return to the
 tab and after local changes. Polling pauses after 15 minutes of inactivity. A single request fetches board state and new chat messages.
