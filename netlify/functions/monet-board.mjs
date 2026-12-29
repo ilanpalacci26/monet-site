@@ -9,7 +9,7 @@ const validDate = value => typeof value === "string" && Number.isFinite(Date.par
 async function readBoard(sql,url) {
   const before = Number(url.searchParams.get("before"));
   if (validId(before)) {
-    const rows = await sql`select id::float8 as id,user_name,message,created_at from monet_messages
+    const rows = await sql`select id::float8 as id,user_name,message,created_at,request_id from monet_messages
       where id < ${before} order by id desc limit 30`;
     return reply({messages:rows});
   }
@@ -34,7 +34,7 @@ async function readBoard(sql,url) {
         from (select * from monet_usage_history order by started_at desc,id desc limit 21 offset ${offset}) h),'[]') as history,
       coalesce((select jsonb_agg(l) from monet_last_booking_use l),'[]') as last_booked,
       coalesce((select jsonb_agg(m order by m.id desc) from (
-        select id,user_name,message,created_at from monet_messages
+        select id,user_name,message,created_at,request_id from monet_messages
         where ${after}::bigint is null or id>${after}::bigint
         order by (case when ${after}::bigint is not null then id end) asc,id desc limit 30
       ) m),'[]') as messages,
@@ -53,7 +53,7 @@ async function updateEntry(sql,data) {
       (["start","resize"].includes(mode) && !durations.includes(hours))) return null;
   if (mode === "start" && id == null) {
     return sql`insert into monet_entries(user_name,choice,hours,comment)
-      values (${user},${choice},${hours},${comment}) returning id`;
+      values (${user},${choice},${hours},${comment}) returning id,to_jsonb(monet_entries) as row`;
   }
   if (!validId(id) || !validDate(updatedAt)) return null;
   if (mode === "release") {
@@ -63,12 +63,12 @@ async function updateEntry(sql,data) {
   if (mode === "comment") {
     return sql`update monet_entries set comment=${comment}
       where id=${id} and user_name=${user} and choice=${choice}
-      and updated_at=${updatedAt} and (expires_at is null or expires_at>now()) returning id`;
+      and updated_at=${updatedAt} and (expires_at is null or expires_at>now()) returning id,to_jsonb(monet_entries) as row`;
   }
   return sql`update monet_entries set hours=${hours},comment=${comment}
     where id=${id} and user_name=${user} and choice=${choice} and updated_at=${updatedAt}
     and (${mode}='start' and expires_at<=now()
-      or ${mode}='resize' and (expires_at is null or expires_at>now())) returning id`;
+      or ${mode}='resize' and (expires_at is null or expires_at>now())) returning id,to_jsonb(monet_entries) as row`;
 }
 
 async function updateBoard(sql,data) {
@@ -77,13 +77,13 @@ async function updateBoard(sql,data) {
   const {user,choice,id} = data;
   if (data.action === "book" && resources.includes(choice) && durations.includes(data.hours) && validDate(data.start)) {
     return sql`insert into monet_bookings(user_name,choice,starts_at,hours)
-      values (${user},${choice},${data.start},${data.hours}) returning id`;
+      values (${user},${choice},${data.start},${data.hours}) returning id,to_jsonb(monet_bookings) as row`;
   }
   if (data.action === "cancel_booking" && validId(id)) {
     return sql`delete from monet_bookings where id=${id} and user_name=${user} returning id`;
   }
   if (data.action === "join" && resources.includes(choice)) {
-    return sql`insert into monet_queue(user_name,choice) values (${user},${choice}) returning id`;
+    return sql`insert into monet_queue(user_name,choice) values (${user},${choice}) returning id,to_jsonb(monet_queue) as row`;
   }
   if (data.action === "leave" && validId(id)) {
     return sql`delete from monet_queue where id=${id} and user_name=${user} returning id`;

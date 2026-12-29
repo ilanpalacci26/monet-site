@@ -586,3 +586,6 @@ main {
   #calendar { grid-template-columns: 1fr; }
   .calendar-scroll { max-height: 310px; }
 }
+
+.chat-message.sending-message { opacity:.7; }
+.panel .calendar-event.saving { border:1px dashed #4775a6; }

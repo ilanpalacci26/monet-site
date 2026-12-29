@@ -359,6 +359,26 @@ function renderNeedBanner() {
 
 // ---- Data operations --------------------------------------------------
 
+let boardWrites = 0;
+let temporaryId = 0;
+
+async function mutateBoard(action,{apply,revert,confirm}) {
+  boardWrites++;
+  revision++;
+  try {
+    apply();
+    refreshEverything();
+    const result = await boardRequest(null,action);
+    if (result.error || !result.data?.length) revert();
+    else confirm(result.data[0].row);
+    return result;
+  } finally {
+    boardWrites--;
+    refreshEverything();
+    if (!boardWrites) void loadEntries();
+  }
+}
+
 async function save(choice, action, hours, comment) {
   const user = currentUser;
   const mine = findEntry(user, choice.key);
@@ -388,12 +408,36 @@ async function save(choice, action, hours, comment) {
     }
     values.hours = hours;
   }
-  pending.set(choice.key, action);
-  refreshAllCards();
+  const booking = action === "release" ? currentBooking(choice.key) : null;
+  const setEntry = row => {
+    entries = entries.filter(e=>e.choice !== choice.key || e.user_name !== user);
+    if (row) entries.push(row);
+  };
+  const preview = action === "release" ? null : {
+    ...mine, id:mine?.id ?? --temporaryId, user_name:user, choice:choice.key, ...values,
+    created_at:start ? now.toISOString() : mine.created_at,
+    updated_at:now.toISOString()
+  };
+  if (start || action === "resize") {
+    const since = start ? +now : Date.parse(mine.expires_at)-mine.hours*3600000;
+    preview.expires_at = new Date(since+hours*3600000).toISOString();
+  }
+  const releaseReservation = booking?.user_name === user;
+  pending.set(choice.key,action);
   try {
-    const {error,data} = await boardRequest(null,{
+    const {error,data} = await mutateBoard({
       action:"entry",mode:action,user,choice:choice.key,
       id:mine?.id,updatedAt:mine?.updated_at,...values
+    },{
+      apply() {
+        setEntry(preview);
+        if (releaseReservation) bookings = bookings.filter(b=>b.id !== booking.id);
+      },
+      revert() {
+        setEntry(mine);
+        if (releaseReservation) bookings.push(booking);
+      },
+      confirm(row) { if (preview && row) setEntry(row); }
     });
     if (error || data?.length !== 1) {
       showToast(error?.message?.includes("slot_taken") ? "Overlaps a reservation. Choose a shorter duration." : error?.message?.includes("monet_already_in_use")
@@ -402,9 +446,8 @@ async function save(choice, action, hours, comment) {
       delete drafts[user + ":" + choice.key];
     }
   } finally {
-    await loadEntries();
     pending.delete(choice.key);
-    refreshEverything();
+    refreshAllCards();
   }
 }
 
@@ -422,6 +465,7 @@ function refreshEverything() {
 let revision = 0;
 let latestBookedUse = {};
 async function loadEntries() {
+  if (boardWrites) return;
   const token = ++revision;
   const params = new URLSearchParams({history:historyOffset});
   if (currentUser) params.set("user",currentUser);

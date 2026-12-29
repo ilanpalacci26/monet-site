@@ -11,6 +11,7 @@ const path = require('node:path');
     let id = 0;
     const instant = () => new Date().toISOString();
     function change(data) {
+      let saved;
       const existing = state.entries.find(row=>row.id===data.id);
       if (data.action === 'entry') {
         if (data.mode === 'release') state.entries = state.entries.filter(row=>row!==existing);
@@ -23,16 +24,21 @@ const path = require('node:path');
             row.expires_at = new Date(Date.parse(row.created_at)+row.hours*3600000).toISOString();
           }
           if (!existing) state.entries.push(row);
+          saved = row;
         }
       }
       if (data.action === 'book') {
-        state.bookings.push({id:++id,user_name:data.user,choice:data.choice,starts_at:data.start,hours:data.hours,
-          ends_at:new Date(Date.parse(data.start)+data.hours*3600000).toISOString()});
+        saved = {id:++id,user_name:data.user,choice:data.choice,starts_at:data.start,hours:data.hours,
+          ends_at:new Date(Date.parse(data.start)+data.hours*3600000).toISOString()};
+        state.bookings.push(saved);
       }
       if (data.action === 'cancel_booking') state.bookings = state.bookings.filter(row=>row.id!==data.id);
-      if (data.action === 'join') state.waiting.push({id:++id,user_name:data.user,choice:data.choice});
+      if (data.action === 'join') {
+        saved = {id:++id,user_name:data.user,choice:data.choice};
+        state.waiting.push(saved);
+      }
       if (data.action === 'leave') state.waiting = state.waiting.filter(row=>row.id!==data.id);
-      return {data:[{id}]};
+      return {data:[{id,row:saved}]};
     }
     await ctx.addInitScript(() => {
       const originalInterval = window.setInterval.bind(window);
@@ -139,7 +145,7 @@ const path = require('node:path');
     await a.click('#book button');
     const booking = a.locator('#calendar .calendar-event.booked');
     await booking.waitFor({state:'attached'});
-    assert.match(await a.textContent('#history'),/Reserved/);
+    await a.waitForFunction(()=>document.querySelector('#history').textContent.includes('Reserved'));
     state.bookings[0].starts_at = new Date(Date.now()-60000).toISOString();
     state.bookings[0].ends_at = new Date(Date.now()+21540000).toISOString();
     await a.evaluate(()=>loadEntries());

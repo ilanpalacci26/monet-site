@@ -35,6 +35,27 @@ function displayLatestMessage(row) {
   announcementBanner.hidden = false;
 }
 
+function chatItem(row) {
+  const item = document.createElement("article");
+  item.className = "chat-message";
+  if (row.id != null) item.dataset.id = row.id;
+  item.dataset.user = row.user_name;
+  item.classList.toggle("own",row.user_name === currentUser);
+  const meta = document.createElement("header");
+  const author = document.createElement("strong");
+  author.textContent = capitalize(row.user_name);
+  const time = document.createElement("time");
+  time.dateTime = row.created_at;
+  time.textContent = new Date(row.created_at).toLocaleString([],{
+    day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"
+  });
+  meta.append(author,time);
+  const content = document.createElement("p");
+  content.textContent = row.message;
+  item.append(meta,content);
+  return item;
+}
+
 function addChatRows(rows, {prepend=false} = {}) {
   const existing = new Set(messageRows.map(row=>row.id));
   const newRows = rows.filter(row=>!existing.has(row.id)).sort((a,b)=>a.id-b.id);
@@ -42,23 +63,8 @@ function addChatRows(rows, {prepend=false} = {}) {
   const keepAtBottom = chatLog.scrollHeight-chatLog.scrollTop-chatLog.clientHeight < 55;
   const previousHeight = chatLog.scrollHeight;
   for (const row of newRows) {
-    const item = document.createElement("article");
-    item.className = "chat-message";
-    item.dataset.id = row.id;
-    item.dataset.user = row.user_name;
-    item.classList.toggle("own",row.user_name === currentUser);
-    const meta = document.createElement("header");
-    const author = document.createElement("strong");
-    author.textContent = capitalize(row.user_name);
-    const time = document.createElement("time");
-    time.dateTime = row.created_at;
-    time.textContent = new Date(row.created_at).toLocaleString([],{
-      day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"
-    });
-    meta.append(author,time);
-    const content = document.createElement("p");
-    content.textContent = row.message;
-    item.append(meta,content);
+    if (lastAttempt?.requestId && lastAttempt.requestId === row.request_id) chatLog.querySelector(".sending-message")?.remove();
+    const item = chatItem(row);
     const next = Array.from(chatLog.children).find(node=>Number(node.dataset.id) > row.id);
     chatLog.insertBefore(item,next || null);
   }
@@ -78,7 +84,7 @@ function displayMessages(rows) {
   const empty = document.querySelector("#chat-empty");
   if (!messageRows.length) olderMessages.hidden = rows.length < messagePageSize;
   addChatRows(rows);
-  empty.hidden = messageRows.length > 0;
+  empty.hidden = messageRows.length > 0 || sending;
   empty.textContent = "No messages yet.";
 }
 
@@ -140,22 +146,37 @@ form.addEventListener("submit", async event => {
   if (lastAttempt?.message !== content || lastAttempt?.user !== user) {
     lastAttempt = {action:"message",user,message:content,requestId:crypto.randomUUID()};
   }
+  const attempt = lastAttempt;
   sending = true;
   deliveryStatus.textContent = "Sending…";
+  const preview = chatItem({user_name:user,message:content,created_at:new Date().toISOString()});
+  preview.classList.add("sending-message");
+  const empty = document.querySelector("#chat-empty");
+  empty.hidden = true;
+  chatLog.append(preview);
+  chatLog.scrollTop = chatLog.scrollHeight;
+  message.value = "";
   updateSend();
   try {
     const {message:row} = await chatRequest({
-      ...lastAttempt, endpoint:browserPushSubscription?.endpoint
+      ...attempt, endpoint:browserPushSubscription?.endpoint
     });
+    preview.remove();
     addChatRows([row]);
-    document.querySelector("#chat-empty").hidden = true;
     lastAttempt = null;
-    if (message.value.trim() === content) message.value = "";
     deliveryStatus.textContent = "";
   } catch (error) {
-    deliveryStatus.textContent = error.message === "rate_limited" ?
-      "Too many messages. Wait a few seconds and retry." : "Could not confirm sending. Try again.";
+    preview.remove();
+    if (messageRows.some(row=>row.request_id === attempt.requestId)) {
+      deliveryStatus.textContent = "";
+      lastAttempt = null;
+    } else {
+      if (!message.value) message.value = content;
+      deliveryStatus.textContent = error.message === "rate_limited" ?
+        "Too many messages. Wait a few seconds and retry." : "Could not confirm sending. Try again.";
+    }
   } finally {
+    empty.hidden = messageRows.length > 0;
     sending = false;
     updateSend();
   }

@@ -49,36 +49,40 @@ async function sendPush(vapid,row,ownEndpoint) {
   }
 }
 
-async function postMessage(data,vapid) {
+async function postMessage(data,context) {
   const content = typeof data.message === "string" ? data.message.trim() : "";
   if (!members.has(data.user) || !content || content.length > 280 ||
       typeof data.requestId !== "string" || !uuid.test(data.requestId)) return reply({error:"invalid_message"},400);
   const sql = database();
   const findExisting = async () => {
-    const [row] = await sql`select id::float8 as id,user_name,message,created_at
+    const [row] = await sql`select id::float8 as id,user_name,message,created_at,request_id
       from monet_messages where request_id = ${data.requestId}`;
     return row?.user_name === data.user && row.message === content ? row : null;
   };
   let row;
   try {
-    const existing = await findExisting();
-    if (existing) return reply({message:existing});
     [row] = await sql`insert into monet_messages(request_id,user_name,message)
       values (${data.requestId},${data.user},${content})
-      returning id::float8 as id,user_name,message,created_at`;
-  } catch (error) {
-    if (error.code === "23505") {
+      on conflict (request_id) do nothing
+      returning id::float8 as id,user_name,message,created_at,request_id`;
+    if (!row) {
       const existing = await findExisting();
-      if (existing) return reply({message:existing});
+      return existing ? reply({message:existing}) : reply({error:"message_conflict"},409);
     }
-    if (error.message === "chat_rate_limited") return reply({error:"rate_limited"},429);
+  } catch (error) {
+    if (error.message === "chat_rate_limited") {
+      const existing = await findExisting();
+      return existing ? reply({message:existing}) : reply({error:"rate_limited"},429);
+    }
     return reply({error:"message_unavailable"},502);
   }
-  await sendPush(vapid,row,data.endpoint).catch(()=>{});
+  const notification = readVapid().then(vapid=>sendPush(vapid,row,data.endpoint)).catch(()=>{});
+  if (context?.waitUntil) context.waitUntil(notification);
+  else await notification;
   return reply({message:row},201);
 }
 
-export default async function handler(request) {
+export default async function handler(request,context) {
   if (new URL(request.url).origin !== boardOrigin) {
     return reply({error:"unavailable"},404);
   }
@@ -93,7 +97,7 @@ export default async function handler(request) {
     const body = await request.text();
     if (body.length > 8192) return reply({error:"invalid_request"},413);
     const data = JSON.parse(body);
-    if (data?.action === "message") return await postMessage(data,await readVapid().catch(()=>null));
+    if (data?.action === "message") return await postMessage(data,context);
     if (data?.action === "unsubscribe" && acceptedEndpoint(data.endpoint)) {
       await subscriptions().delete(key(data.endpoint));
       return reply({ok:true});

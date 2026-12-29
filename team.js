@@ -38,26 +38,20 @@ function occupant(key) {
 }
 
 async function releaseBooking(booking) {
-  if (pending.has(booking.choice)) return false;
+  if (booking.id < 0 || pending.has(booking.choice)) return false;
   pending.set(booking.choice,"release");
   refreshAllCards();
   try {
-    return await write({action:"cancel_booking",id:booking.id,user:currentUser});
+    const {error,data} = await mutateBoard({action:"cancel_booking",id:booking.id,user:currentUser},{
+      apply() { bookings = bookings.filter(row=>row.id !== booking.id); },
+      revert() { bookings.push(booking); },
+      confirm() {}
+    });
+    return !error && data?.length === 1;
   } finally {
     pending.delete(booking.choice);
     refreshEverything();
   }
-}
-
-async function write(action) {
-  const {error,data} = await boardRequest(null,action);
-  if (error || !data?.length) {
-    const reason = error?.message || "";
-    showToast(reason.includes("slot_taken") ? "That time overlaps a session or reservation." :
-      reason.includes("future_only") ? "Choose a future time." : "Could not save. Check and retry.");
-  }
-  await loadEntries();
-  return !error && data?.length;
 }
 
 const calendar = $("#calendar");
@@ -126,7 +120,7 @@ function updateReservation() {
 }
 
 function openReservation(resource, start, events) {
-  if (!ready || !(start > new Date()) || !freeFor(events,+start,1)) return;
+  if (!ready || savingReservation || !(start > new Date()) || !freeFor(events,+start,1)) return;
   selectedBooking = null;
   presetStart = start;
   $("#reservation-title").textContent = "Reserve " + resource.monetLabel;
@@ -156,7 +150,7 @@ function openEvent(event, resource) {
   reservationStatus.textContent = "";
   book.hidden = true;
   $("#reservation-details").hidden = false;
-  cancelReservation.hidden = !selectedBooking || selectedBooking.user_name !== currentUser;
+  cancelReservation.hidden = !selectedBooking || selectedBooking.id < 0 || selectedBooking.user_name !== currentUser;
   cancelReservation.textContent = event.kind === "booked" ? "Cancel reservation" : "End use";
   reservation.showModal();
 }
@@ -231,6 +225,7 @@ function renderCalendar() {
         const who = capitalize(event.row.user_name);
         const range = timeLabel(event.start) + "–" + (Number.isFinite(event.end) ? timeLabel(event.end) : "…");
         block.className = "calendar-event " + event.kind;
+        if (event.row.id < 0) block.classList.add("saving");
         if (event.booking) block.classList.add("booking");
         const overlap = occupied.some(other => other !== event && Boolean(other.booking) !== Boolean(event.booking) &&
           other.start < event.end && other.end > event.start);
@@ -242,7 +237,7 @@ function renderCalendar() {
         const span = document.createElement("span");
         span.textContent = range;
         block.append(person,span);
-        block.title = (event.kind === "booked" ? "Reserved" : "In use") + " · " + who + " · " + range;
+        block.title = (event.row.id < 0 ? "Saving reservation" : event.kind === "booked" ? "Reserved" : "In use") + " · " + who + " · " + range;
         block.setAttribute("aria-label", resource.monetLabel + " · " + block.title);
         lane.append(block);
       }
@@ -273,42 +268,74 @@ book.onsubmit = async event => {
   event.preventDefault();
   if (savingReservation || !updateReservation() || reserve.disabled) return;
   const user = book.elements.member.value;
+  const choice = book.elements.choice.value;
+  const start = bookingStart().toISOString();
+  const hours = Number(book.elements.hours.value);
+  const preview = {
+    id:--temporaryId,user_name:user,choice,hours,starts_at:start,
+    ends_at:new Date(Date.parse(start)+hours*HOUR_MS).toISOString()
+  };
+  const removePreview = () => { bookings = bookings.filter(row=>row.id !== preview.id); };
   savingReservation = true;
-  reserve.disabled = true;
-  reservationStatus.textContent = "Reserving…";
+  reservation.close();
   try {
-    const {error,data} = await boardRequest(null,{
-      action:"book",user,choice:book.elements.choice.value,start:bookingStart().toISOString(),
-      hours:Number(book.elements.hours.value)
+    const {error,data} = await mutateBoard({action:"book",user,choice,start,hours},{
+      apply() { bookings.push(preview); },
+      revert:removePreview,
+      confirm(row) {
+        removePreview();
+        if (row) bookings.push(row);
+      }
     });
-    await loadEntries();
     if (error || !data?.length) {
-      reservationStatus.textContent = reservationError(error);
+      showToast(reservationError(error));
       return;
     }
     if (user !== currentUser) selectMember(user);
-    reservation.close();
     showToast("Reservation saved.");
   } finally {
     savingReservation = false;
-    reserve.disabled = false;
   }
 };
 cancelReservation.onclick = async () => {
   if (savingReservation || !selectedBooking || selectedBooking.user_name !== currentUser) return;
   savingReservation = true;
-  cancelReservation.disabled = true;
+  reservation.close();
   try {
     const active = Date.parse(selectedBooking.starts_at) <= Date.now();
     if (await releaseBooking(selectedBooking)) {
-      reservation.close();
       showToast(active ? "Use ended." : "Reservation cancelled.");
-    } else reservationStatus.textContent = "Could not cancel this reservation.";
+    } else showToast("Could not cancel this reservation. Check your connection.");
   } finally {
     savingReservation = false;
-    cancelReservation.disabled = false;
   }
 };
+
+const queueWrites = new Set();
+async function toggleQueue(choice,mine) {
+  if (queueWrites.has(choice) || !currentUser) return;
+  const member = currentUser;
+  const preview = {id:--temporaryId,choice,user_name:member};
+  const remove = item => { waiting = waiting.filter(row=>row.id !== item.id); };
+  queueWrites.add(choice);
+  try {
+    const {error,data} = await mutateBoard(mine ? {action:"leave",id:mine.id,user:member} :
+      {action:"join",choice,user:member},{
+      apply() { if (mine) remove(mine); else waiting.push(preview); },
+      revert() { if (mine) waiting.push(mine); else remove(preview); },
+      confirm(row) {
+        if (!mine) {
+          remove(preview);
+          if (row) waiting.push(row);
+        }
+      }
+    });
+    if (error || !data?.length) showToast("Could not update the waiting list. Please retry.");
+  } finally {
+    queueWrites.delete(choice);
+    renderQueue();
+  }
+}
 
 const notified = new Set();
 const reminders = new Map();
@@ -321,10 +348,8 @@ function renderQueue() {
     const mine = rows.find(r => r.user_name === currentUser);
     const holder = occupant(key);
     const names = rows.map((r,i) => (i+1)+". "+capitalize(r.user_name)).join(" · ");
-    const toggle = button(mine ? "Leave" : "Join", () => write(mine ?
-      {action:"leave",id:mine.id,user:currentUser} :
-      {action:"join",choice:key,user:currentUser}));
-    toggle.disabled = !currentUser || (!mine && (!holder || holder.user_name === currentUser));
+    const toggle = button(mine ? "Leave" : "Join", () => toggleQueue(key,mine));
+    toggle.disabled = queueWrites.has(key) || !currentUser || (!mine && (!holder || holder.user_name === currentUser));
     line(grid,resource.monetLabel+" · "+(names || "Nobody waiting"),toggle);
     if (holder || !mine) notified.delete(key);
     else if (!notified.has(key)) {

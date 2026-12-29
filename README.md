@@ -38,6 +38,10 @@ databases and a two-tab browser with a simulated Planning API.
     node tests/duration.cjs
     node tests/team.cjs
     node tests/board.cjs
+    node tests/responsiveness.cjs
+
+The responsiveness test measures click-to-visible feedback with 450 ms
+per simulated API request and verifies that a rejected change is undone.
 
 ## Deployment
 
